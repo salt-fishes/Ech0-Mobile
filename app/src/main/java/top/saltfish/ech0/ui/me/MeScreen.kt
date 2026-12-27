@@ -193,26 +193,34 @@ internal enum class SettingsGroup(val title: String, val keywords: List<String>)
         "账号与实例",
         listOf(
             "账号", "实例", "地址", "服务器", "站点", "登录", "token", "版本", "连接",
-            "过期", "退出", "cookie", "多实例", "保存实例", "切换"
+            "过期", "退出", "cookie", "多实例", "保存实例", "切换",
+            "account", "login", "password", "instance", "user"
         )
     ),
     NETWORK(
         "网络与流量",
         listOf(
             "网络", "流量", "连接", "延迟", "低流量", "wifi", "Wi-Fi", "测试", "省流",
-            "慢速", "预加载", "刷新间隔", "诊断", "仅", "上传", "播放"
+            "慢速", "预加载", "刷新间隔", "诊断", "仅", "上传", "播放",
+            "请求", "代理", "ua", "user-agent", "超时",
+            "network", "proxy", "offline", "timeout", "data saver"
         )
     ),
     STORAGE(
         "缓存与存储",
-        listOf("缓存", "存储", "清理", "空间", "草稿", "图片", "临时", "磁盘", "上限", "自动清理")
+        listOf(
+            "缓存", "存储", "清理", "空间", "草稿", "图片", "临时", "磁盘", "上限", "自动清理",
+            "图床", "superbed", "外链", "上传", "相册", "token",
+            "cache", "storage", "image bed", "imagebed", "clean", "disk"
+        )
     ),
     APPEARANCE(
         "阅读与外观",
         listOf(
             "阅读", "字号", "字体", "外观", "主题", "颜色", "背景", "模糊", "取色", "深色",
             "行距", "代码", "链接", "gif", "视频", "相对时间", "纯黑", "amoled", "对比",
-            "动画", "状态栏", "图标", "暗化"
+            "动画", "状态栏", "图标", "暗化",
+            "font", "theme", "color", "background", "dark", "accent", "animation"
         )
     ),
     CONTENT(
@@ -220,14 +228,16 @@ internal enum class SettingsGroup(val title: String, val keywords: List<String>)
         listOf(
             "编辑", "评论", "草稿", "图片质量", "发布", "身份", "昵称", "邮箱", "压缩",
             "布局", "私密", "标签", "并发", "重试", "确认", "exif", "排序",
-            "格式", "webp", "jpg", "png", "裁剪", "旋转"
+            "格式", "webp", "jpg", "png", "裁剪", "旋转",
+            "edit", "comment", "image", "quality", "format", "layout", "upload"
         )
     ),
     ADVANCED(
         "高级与关于",
         listOf(
-            "高级", "关于", "更新", "版本", "token", "重置", "自动检查", "诊断", "请求",
-            "代理", "ua", "user-agent", "导出", "导入", "清除登录", "图床", "superbed", "外链"
+            "高级", "关于", "更新", "版本", "重置", "自动检查", "导出", "导入", "清除登录",
+            "恢复", "设置",
+            "update", "about", "export", "import", "reset", "version"
         )
     );
 
@@ -238,7 +248,6 @@ internal enum class SettingsGroup(val title: String, val keywords: List<String>)
 
 internal sealed interface SettingsPage {
     data object Home : SettingsPage
-    data object Search : SettingsPage
     data class Group(val group: SettingsGroup) : SettingsPage
 }
 

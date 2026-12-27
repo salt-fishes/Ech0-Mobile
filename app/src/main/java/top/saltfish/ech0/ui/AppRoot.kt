@@ -536,11 +536,13 @@ fun Ech0AppRoot(sharedInitial: SharePayload, composeRequest: Int = 0) {
                     onConnected = { overlay = null }
                 )
                 Overlay.Settings -> top.saltfish.ech0.ui.me.SettingsScreen(
-                    onClose = { overlay = null }
+                    onClose = { overlay = null },
+                    onOpenLogin = { overlay = Overlay.Login }
                 )
                 Overlay.AccountSettings -> top.saltfish.ech0.ui.me.SettingsScreen(
                     onClose = { overlay = null },
-                    initialAccount = true
+                    initialAccount = true,
+                    onOpenLogin = { overlay = Overlay.Login }
                 )
                 Overlay.Zen -> top.saltfish.ech0.ui.discover.ZenScreen(
                     onClose = {

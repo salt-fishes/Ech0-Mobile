@@ -242,7 +242,7 @@ fun EchoCard(
                 onTagClick = onTagClick,
                 imageModifier = { i ->
                     imageKeys.getOrNull(i)?.let { key ->
-                        Modifier.echoSharedElement(key, viewportClip = false)
+                        Modifier.echoSharedElement(key)
                     } ?: Modifier
                 },
                 onImageClick = { index, origins ->

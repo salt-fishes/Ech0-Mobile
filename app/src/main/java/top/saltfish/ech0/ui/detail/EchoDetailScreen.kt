@@ -3,6 +3,13 @@
 package top.saltfish.ech0.ui.detail
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -14,9 +21,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,6 +42,7 @@ import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +64,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
@@ -83,6 +95,7 @@ import top.saltfish.ech0.ui.common.EchoShareAction
 import top.saltfish.ech0.ui.common.Ech0AnimatedText
 import top.saltfish.ech0.ui.common.Ech0Loading
 import top.saltfish.ech0.ui.common.Ech0OverlayTopBar
+import top.saltfish.ech0.ui.common.LocalReduceMotion
 import top.saltfish.ech0.ui.common.ech0Enter
 import top.saltfish.ech0.ui.common.ech0PressScale
 import top.saltfish.ech0.ui.common.ErrorCard
@@ -120,6 +133,7 @@ fun EchoDetailScreen(
 ) {
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val listState = rememberLazyListState()
@@ -145,10 +159,25 @@ fun EchoDetailScreen(
     var commentResetKey by remember(target) { mutableIntStateOf(0) }
     var commentSort by remember(target) { mutableStateOf(Ech0Store.current.commentSort) }
     var commentFocusTick by remember(target) { mutableIntStateOf(0) }
+    // 评论输入面板默认收起，仅点击「评论 / 写评论 / 回复某条评论」或从评论入口进入时展开
+    var composerVisible by remember(target) { mutableStateOf(false) }
 
-    // 成功类提示短暂显示后自动收起，不长期占住输入区上方
+    fun closeComposer() {
+        composerVisible = false
+        replyTo = null
+        focusManager.clearFocus()
+        keyboard?.hide()
+    }
+
+    // 面板收起时提示通过全局 Snackbar 展示；展开时成功类提示短暂显示后自动收起
     LaunchedEffect(commentHint) {
         val h = commentHint ?: return@LaunchedEffect
+        if (h == "发送中…") return@LaunchedEffect
+        if (!composerVisible) {
+            AppMessages.show(h)
+            commentHint = null
+            return@LaunchedEffect
+        }
         if (h == "评论成功" || h == "已提交，待站长审核" ||
             h == "已提交，待对方站长审核" || h == "链接已复制"
         ) {
@@ -167,9 +196,12 @@ fun EchoDetailScreen(
         Ech0Store.saveCommentDraft(target.draftKey, commentDraft)
     }
 
-    // 从首页 / 友链的评论按钮进入时自动聚焦输入框
+    // 从首页 / 友链的评论按钮进入时自动展开并聚焦输入框
     LaunchedEffect(target) {
-        if (CommentFocusBus.consume(target.focusKey)) commentFocusTick++
+        if (CommentFocusBus.consume(target.focusKey)) {
+            composerVisible = true
+            commentFocusTick++
+        }
     }
 
     val like = rememberEchoLike(
@@ -236,7 +268,11 @@ fun EchoDetailScreen(
                     is CommentSubmitOutcome.Failure -> commentHint = outcome.message
                     is CommentSubmitOutcome.Success -> {
                         replyTo = null
+                        commentDraft = ""
                         commentResetKey++
+                        composerVisible = false
+                        focusManager.clearFocus()
+                        keyboard?.hide()
                         commentHint = when {
                             outcome.status != "pending" -> "评论成功"
                             target is EchoDetailTarget.Remote -> "已提交，待对方站长审核"
@@ -262,6 +298,7 @@ fun EchoDetailScreen(
                                 )
                             }
                         }
+                        scope.launch { runCatching { listState.animateScrollToItem(2) } }
                     }
                 }
             } finally {
@@ -269,6 +306,11 @@ fun EchoDetailScreen(
             }
         }
     }
+
+    val reduceMotion = LocalReduceMotion.current
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // 返回键优先收起评论输入面板，再退出详情
+    BackHandler(enabled = composerVisible) { closeComposer() }
 
     Column(
         Modifier
@@ -343,7 +385,12 @@ fun EchoDetailScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().weight(1f),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 6.dp,
+                bottom = 24.dp + if (composerVisible) 0.dp else navBottom
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -416,7 +463,7 @@ fun EchoDetailScreen(
                             metingSourceBase = remote?.base,
                             imageModifier = { i ->
                                 imageKeys.getOrNull(i)?.let { key ->
-                                    Modifier.echoSharedElement(key, viewportClip = false)
+                                    Modifier.echoSharedElement(key)
                                 } ?: Modifier
                             },
                             onImageClick = { index, origins ->
@@ -474,6 +521,7 @@ fun EchoDetailScreen(
                     onLikeClick = like.onLikeClick,
                     commentLabel = "评论 ${comments.size}",
                     onComment = {
+                        composerVisible = true
                         commentFocusTick++
                         scope.launch { runCatching { listState.animateScrollToItem(2) } }
                     },
@@ -562,7 +610,10 @@ fun EchoDetailScreen(
                                 serverLogo = serverLogo,
                                 echoUsername = e.username,
                                 useServerAvatar = remote != null,
-                                onReply = { replyTo = thread.root }
+                                onReply = {
+                                    replyTo = thread.root
+                                    composerVisible = true
+                                }
                             )
                             thread.replies.forEach { reply ->
                                 CommentRow(
@@ -570,9 +621,31 @@ fun EchoDetailScreen(
                                     serverLogo = serverLogo,
                                     echoUsername = e.username,
                                     useServerAvatar = remote != null,
-                                    onReply = { replyTo = reply },
+                                    onReply = {
+                                        replyTo = reply
+                                        composerVisible = true
+                                    },
                                     compact = true
                                 )
+                            }
+                        }
+                        if (!composerVisible) {
+                            FilledTonalButton(
+                                onClick = {
+                                    composerVisible = true
+                                    commentFocusTick++
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Edit,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("写评论", style = MaterialTheme.typography.labelLargeEmphasized)
                             }
                         }
                     }
@@ -580,21 +653,36 @@ fun EchoDetailScreen(
             }
         }
 
-        // 评论输入区：支持默认身份，也可关闭后每次手填
-        CommentComposer(
-            hint = commentHint,
-            sending = sending,
-            replyToName = replyTo?.nickname,
-            resetKey = commentResetKey,
-            focusSignal = commentFocusTick,
-            onCancelReply = {
-                replyTo = null
-                focusManager.clearFocus()
+        // 评论输入区：默认收起，点击「评论 / 写评论 / 回复」后展开并聚焦
+        AnimatedVisibility(
+            visible = composerVisible,
+            enter = if (reduceMotion) {
+                fadeIn(tween(0))
+            } else {
+                slideInVertically(tween(220)) { it / 3 } + fadeIn(tween(160))
             },
-            onDraftChange = { commentDraft = it },
-            initialDraft = commentDraft,
-            onSubmit = { identity, content -> submitComment(identity, content) }
-        )
+            exit = if (reduceMotion) {
+                fadeOut(tween(0))
+            } else {
+                slideOutVertically(tween(180)) { it / 3 } + fadeOut(tween(120))
+            }
+        ) {
+            CommentComposer(
+                hint = commentHint,
+                sending = sending,
+                replyToName = replyTo?.nickname,
+                resetKey = commentResetKey,
+                focusSignal = commentFocusTick,
+                onCancelReply = {
+                    replyTo = null
+                    focusManager.clearFocus()
+                },
+                onDismiss = { closeComposer() },
+                onDraftChange = { commentDraft = it },
+                initialDraft = commentDraft,
+                onSubmit = { identity, content -> submitComment(identity, content) }
+            )
+        }
     }
 }
 

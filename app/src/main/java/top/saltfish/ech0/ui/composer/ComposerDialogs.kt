@@ -64,6 +64,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.ExpandLess
@@ -275,9 +276,11 @@ fun LayoutPickerDialog(current: String = "waterfall", onPick: (String) -> Unit) 
             layoutOptions.forEach { (value, label) ->
                 Surface(
                     onClick = { onPick(value) },
-                    shape = MaterialTheme.shapes.medium,
-                    color = if (value == current) MaterialTheme.colorScheme.secondaryContainer
+                    shape = MaterialTheme.shapes.large,
+                    color = if (value == current) MaterialTheme.colorScheme.primaryContainer
                     else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = if (value == current) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -289,8 +292,17 @@ fun LayoutPickerDialog(current: String = "waterfall", onPick: (String) -> Unit) 
                         Text(
                             label,
                             style = if (value == current) MaterialTheme.typography.bodyLargeEmphasized
-                            else MaterialTheme.typography.bodyLarge
+                            else MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f)
                         )
+                        if (value == current) {
+                            Icon(
+                                Icons.Filled.Check,
+                                contentDescription = "当前布局",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }

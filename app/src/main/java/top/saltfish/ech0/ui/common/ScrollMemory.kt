@@ -11,6 +11,8 @@ object ScrollMemory {
     var hubIndex: Int = 0
     var hubOffset: Int = 0
     var hubKey: String? = null
+    /** 友链当前选中的实例筛选（sourceUrl）；进详情再返回时保持筛选与位置 */
+    var hubFilter: String? = null
     var zenIndex: Int = 0
     var zenOffset: Int = 0
     var zenKey: String? = null

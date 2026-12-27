@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -130,8 +131,9 @@ private class EchoOverlayClip(
     }
 }
 
+/** 只保留共享元素自身圆角、不做视口裁剪（用于确实需要越出内容视口的共享元素） */
 @OptIn(ExperimentalSharedTransitionApi::class)
-private class FullBoundsOverlayClip : SharedTransitionScope.OverlayClip {
+private class ShapeOverlayClip(private val shape: Shape) : SharedTransitionScope.OverlayClip {
     private val clipPath = Path()
 
     override fun getClipPath(
@@ -141,24 +143,48 @@ private class FullBoundsOverlayClip : SharedTransitionScope.OverlayClip {
         density: Density
     ): Path {
         clipPath.reset()
-        clipPath.addRect(bounds)
+        when (val outline = shape.createOutline(bounds.size, layoutDirection, density)) {
+            is Outline.Rectangle -> clipPath.addRect(outline.rect)
+            is Outline.Rounded -> clipPath.addRoundRect(outline.roundRect)
+            is Outline.Generic -> clipPath.addPath(outline.path)
+        }
+        clipPath.translate(Offset(bounds.left, bounds.top))
         return clipPath
     }
+}
+
+/** 内容视口（根坐标 px）：顶栏下沿（状态栏 + 72dp）~ dock 上沿（窗口高 - 导航栏 - 88dp） */
+data class EchoViewportPx(val topPx: Float, val bottomPx: Float)
+
+/**
+ * 计算内容视口：基于真实窗口高度与系统栏 insets，避免不同分辨率 / 手势导航下估算偏差。
+ * 共享元素 overlay 裁切与图片查看器 Hero 转场共用，保证都不会压到顶栏与底部 dock。
+ */
+@Composable
+fun rememberEchoViewportPx(): EchoViewportPx {
+    val density = LocalDensity.current
+    val view = LocalView.current
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val fallbackHeight = LocalConfiguration.current.screenHeightDp.dp
+    val rootHeightPx = if (view.height > 0) {
+        view.height.toFloat()
+    } else {
+        with(density) { fallbackHeight.toPx() }
+    }
+    // 顶栏实底区域 = 状态栏 + 72dp（覆盖页顶栏同高）
+    val topPx = with(density) { (statusTop + 72.dp).toPx() }
+    // 底部 dock 总高 88dp（含 10+10 外边距与 6+6 内边距）
+    val bottomPx = rootHeightPx - with(density) { (navBottom + 88.dp).toPx() }
+    return EchoViewportPx(topPx, bottomPx)
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun rememberEchoOverlayClip(shape: Shape): SharedTransitionScope.OverlayClip {
-    val density = LocalDensity.current
-    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val screenHeight = LocalConfiguration.current.screenHeightDp.dp
-    // 顶栏实底区域：状态栏 + 72dp；详情页卡片从状态栏 + 70dp 开始，留 2dp 余量
-    val topPx = with(density) { (statusTop + 70.dp).toPx() }
-    // dock：导航栏 + 88dp；再加上底部渐隐的视觉边界
-    val bottomPx = with(density) { (screenHeight - navBottom - 88.dp).toPx() }
-    return remember(shape, topPx, bottomPx) {
-        EchoOverlayClip(shape, topPx, bottomPx)
+    val viewport = rememberEchoViewportPx()
+    return remember(shape, viewport) {
+        EchoOverlayClip(shape, viewport.topPx, viewport.bottomPx)
     }
 }
 
@@ -187,7 +213,7 @@ fun Modifier.echoSharedBounds(
 fun Modifier.echoSharedElement(
     key: String,
     clipShape: Shape = MaterialTheme.shapes.medium,
-    /** 是否按列表视口（顶栏 ~ dock）裁剪；全屏查看器应为 false */
+    /** 是否按列表视口（顶栏 ~ dock）裁剪；false 时仍保留圆角，不会变成直角 */
     viewportClip: Boolean = true
 ): Modifier {
     if (LocalReduceMotion.current) return this
@@ -197,7 +223,7 @@ fun Modifier.echoSharedElement(
     val overlayClip = if (viewportClip) {
         rememberEchoOverlayClip(clipShape)
     } else {
-        remember { FullBoundsOverlayClip() }
+        remember(clipShape) { ShapeOverlayClip(clipShape) }
     }
     return with(sharedScope) {
         this@echoSharedElement.sharedElement(

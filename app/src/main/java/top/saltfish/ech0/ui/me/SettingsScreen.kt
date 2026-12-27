@@ -19,16 +19,19 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -70,6 +73,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.toShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -82,8 +86,9 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SearchBarDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -101,13 +106,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -119,6 +126,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -193,7 +201,11 @@ internal fun schemeOf(url: String): String = runCatching { URI(url).scheme ?: ""
 
 @OptIn(coil.annotation.ExperimentalCoilApi::class)
 @Composable
-fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
+fun SettingsScreen(
+    onClose: () -> Unit,
+    initialAccount: Boolean = false,
+    onOpenLogin: (() -> Unit)? = null
+) {
     val scope = rememberCoroutineScope()
     val state = Ech0Store.current
     var baseUrl by remember { mutableStateOf(state.baseUrl) }
@@ -212,7 +224,6 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
     }
     var commentEmail by remember { mutableStateOf(state.commentEmail) }
     var commentWebsite by remember { mutableStateOf(state.commentWebsite) }
-    var tokenInput by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     var version by remember { mutableStateOf<String?>(null) }
     var textScale by remember { mutableStateOf(state.textScale) }
@@ -225,9 +236,9 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
     var selectedGroup by remember {
         mutableStateOf(if (initialAccount) SettingsGroup.ACCOUNT else null)
     }
-    var searchMode by remember { mutableStateOf(false) }
+    var groupScrolled by remember { mutableStateOf(false) }
+    var showCustomAccent by remember { mutableStateOf(false) }
     val homeScroll = rememberScrollState()
-    val searchFocus = remember { FocusRequester() }
     var autoCheckUpdate by remember { mutableStateOf(state.autoCheckAppUpdate) }
     var imageQuality by remember { mutableIntStateOf(state.defaultImageQuality) }
     var imageQualityMode by remember { mutableStateOf(state.defaultImageQualityMode) }
@@ -548,21 +559,17 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
 
     fun backFromSettings() {
         when {
-            searchMode -> {
-                searchMode = false
-                settingsQuery = ""
-            }
             // 从「我的」直接进入账号与实例：返回应回到我的，而不是设置首页
             initialAccount && selectedGroup != null -> onClose()
             selectedGroup != null -> selectedGroup = null
+            settingsQuery.isNotBlank() -> settingsQuery = ""
             else -> onClose()
         }
     }
 
     fun groupVisible(group: SettingsGroup, page: SettingsPage): Boolean =
         when (page) {
-            SettingsPage.Home -> false
-            SettingsPage.Search -> settingsQuery.isNotBlank() && group.matches(settingsQuery)
+            SettingsPage.Home -> settingsQuery.isNotBlank() && group.matches(settingsQuery)
             is SettingsPage.Group -> page.group == group
         }
 
@@ -629,38 +636,24 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
         }
     }
 
-    LaunchedEffect(searchMode) {
-        if (searchMode) {
-            delay(80)
-            runCatching { searchFocus.requestFocus() }
-        }
+    LaunchedEffect(selectedGroup) {
+        groupScrolled = false
     }
-    BackHandler(enabled = selectedGroup != null || searchMode) {
+    BackHandler(enabled = selectedGroup != null || settingsQuery.isNotBlank()) {
         backFromSettings()
     }
 
     Column(Modifier.fillMaxSize()) {
         val settingsTitle = when {
-            searchMode -> "搜索设置"
-            selectedGroup != null -> selectedGroup!!.title
+            selectedGroup == null -> "设置"
+            groupScrolled -> selectedGroup!!.title
             else -> "设置"
         }
         SettingsTopBar(
             title = settingsTitle,
-            onClose = { backFromSettings() },
-            actions = if (!searchMode && selectedGroup == null) {
-                {
-                    IconButton(onClick = {
-                        settingsQuery = ""
-                        searchMode = true
-                    }) {
-                        Icon(Icons.Filled.Search, contentDescription = "搜索设置")
-                    }
-                }
-            } else null
+            onClose = { backFromSettings() }
         )
         val currentPage = when {
-            searchMode -> SettingsPage.Search
             selectedGroup != null -> SettingsPage.Group(selectedGroup!!)
             else -> SettingsPage.Home
         }
@@ -686,75 +679,85 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
         ) { page ->
             val pageScroll = when (page) {
                 SettingsPage.Home -> homeScroll
-                SettingsPage.Search -> rememberScrollState()
                 is SettingsPage.Group -> rememberScrollState()
+            }
+            if (page is SettingsPage.Group) {
+                LaunchedEffect(pageScroll, page) {
+                    snapshotFlow { pageScroll.value > 24 }.collect { groupScrolled = it }
+                }
             }
             Column(
                 Modifier
                     .fillMaxSize()
                     .verticalScroll(pageScroll)
-                    .padding(ContentPadding),
+                    .padding(
+                        start = ContentPadding,
+                        end = ContentPadding,
+                        top = if (page is SettingsPage.Group) 2.dp else ContentPadding,
+                        bottom = ContentPadding
+                    ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
             if (page is SettingsPage.Home) {
-                Text(
-                    "设置分类",
-                    style = MaterialTheme.typography.labelLargeEmphasized,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 4.dp, top = 4.dp)
-                )
-                SettingsGroup.entries
-                    .filter { it != SettingsGroup.ACCOUNT }
-                    .forEachIndexed { index, group ->
-                    val icon = when (group) {
-                        SettingsGroup.ACCOUNT -> Icons.Filled.Person
-                        SettingsGroup.NETWORK -> Icons.Filled.Wifi
-                        SettingsGroup.STORAGE -> Icons.Filled.Storage
-                        SettingsGroup.APPEARANCE -> Icons.Filled.Palette
-                        SettingsGroup.CONTENT -> Icons.Filled.EditNote
-                        SettingsGroup.ADVANCED -> Icons.Filled.Settings
-                    }
-                    val cardInteraction = remember(group) { MutableInteractionSource() }
-                    Card(
-                        onClick = {
-                            selectedGroup = group
-                            settingsQuery = ""
-                            searchMode = false
-                        },
-                        interactionSource = cardInteraction,
-                        shape = MaterialTheme.shapes.largeIncreased,
-                        colors = ech0CardColors(),
-                        border = ech0CardBorder(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .ech0Enter(index = index + 1, key = "settings_group_${group.name}")
-                            .ech0PressScale(cardInteraction, pressedScale = 0.98f)
+                val live = Ech0Store.current
+                val loggedIn = live.username.isNotBlank() || live.accessToken != null
+                val instanceName = live.serverName.ifBlank { hostOf(live.baseUrl) }.ifBlank { "未配置实例" }
+                // 账号 / 实例摘要卡：登录状态一目了然，可直接进登录页（账号密码 / Access Token）
+                val accountInteraction = remember { MutableInteractionSource() }
+                Card(
+                    onClick = {
+                        settingsQuery = ""
+                        selectedGroup = SettingsGroup.ACCOUNT
+                    },
+                    interactionSource = accountInteraction,
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = ech0CardColors(),
+                    border = ech0CardBorder(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .ech0Enter(key = "settings_account_card")
+                        .ech0PressScale(accountInteraction, pressedScale = 0.98f)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Ech0ShapeBadge(
-                                icon = icon,
-                                size = 44.dp,
-                                iconSize = 22.dp,
-                                shape = MaterialShapes.Cookie4Sided,
-                                morphFrom = MaterialShapes.Circle,
-                                animateOnEnter = true
+                        ProfileAvatar(
+                            name = live.username.ifBlank { "访客" },
+                            avatarUrl = live.avatarUrl,
+                            size = 52.dp
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                live.username.ifBlank {
+                                    if (live.accessToken != null) "已登录（账号待刷新）" else "未登录"
+                                },
+                                style = MaterialTheme.typography.titleMediumEmphasized,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
+                            Text(
+                                (if (loggedIn) roleLabel(live) + " · " else "") + instanceName +
+                                    version?.takeIf { it.isNotBlank() }?.let { " · Ech0 $it" }.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        if (onOpenLogin != null) {
+                            TonalActionButton(
+                                onClick = onOpenLogin,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
                                 Text(
-                                    group.title,
-                                    style = MaterialTheme.typography.titleSmallEmphasized
-                                )
-                                Text(
-                                    groupSummary(group),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2
+                                    if (loggedIn) "切换账号" else "登录",
+                                    style = MaterialTheme.typography.labelLargeEmphasized
                                 )
                             }
+                        } else {
                             Icon(
                                 Icons.Filled.ChevronRight,
                                 contentDescription = null,
@@ -763,65 +766,144 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                         }
                     }
                 }
-            } else {
-                if (page is SettingsPage.Search) {
-                    SearchBarDefaults.InputField(
-                        query = settingsQuery,
-                        onQueryChange = { settingsQuery = it },
-                        onSearch = {},
-                        expanded = false,
-                        onExpandedChange = {},
-                        placeholder = { Text("搜索设置：缓存、字体、更新、实例…") },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (settingsQuery.isNotEmpty()) {
-                                IconButton(onClick = { settingsQuery = "" }) {
-                                    Icon(Icons.Filled.Close, contentDescription = "清除搜索")
-                                }
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(searchFocus)
-                    )
-                }
-
-                if (page is SettingsPage.Search && settingsQuery.isBlank()) {
-                    EmptyStateCard(
-                        title = "搜索设置",
-                        hint = "输入缓存、字体、更新、实例等关键词",
-                        icon = Icons.Filled.Search
-                    )
-                } else {
-
-            if (groupVisible(SettingsGroup.ACCOUNT, page)) {
-                if (page is SettingsPage.Search) SettingsGroupHeader(SettingsGroup.ACCOUNT.title)
-                SettingSection("实例") {
-                    val live = Ech0Store.current
-                    if (live.username.isNotBlank() || live.avatarUrl.isNotBlank()) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Avatar(
-                                name = live.username.ifBlank { "E" },
-                                size = 40.dp,
-                                url = live.avatarUrl.takeIf { it.isNotBlank() }
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    live.username.ifBlank { "当前账号" },
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    roleLabel(live),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                // 常驻搜索框：输入即过滤，结果在下方直接展示，无需再进独立搜索页
+                OutlinedTextField(
+                    value = settingsQuery,
+                    onValueChange = { settingsQuery = it },
+                    placeholder = {
+                        Text(
+                            "搜索设置：缓存、字体、更新、实例…",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Filled.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    trailingIcon = if (settingsQuery.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { settingsQuery = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = "清除搜索")
                             }
                         }
+                    } else null,
+                    singleLine = true,
+                    shape = CircleShape,
+                    textStyle = MaterialTheme.typography.bodyMedium,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedBorderColor = Color.Transparent,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                        focusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unfocusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        focusedTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unfocusedTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .ech0Enter(index = 1, key = "settings_search_entry")
+                )
+                if (settingsQuery.isBlank()) {
+                    // 分类入口：按使用频率分成三组
+                    SettingsCategoryGroup(
+                        label = "偏好",
+                        groups = listOf(SettingsGroup.APPEARANCE, SettingsGroup.CONTENT),
+                        groupSummary = { groupSummary(it) },
+                        onOpen = {
+                            settingsQuery = ""
+                            selectedGroup = it
+                        },
+                        startIndex = 2
+                    )
+                    SettingsCategoryGroup(
+                        label = "网络与数据",
+                        groups = listOf(SettingsGroup.NETWORK, SettingsGroup.STORAGE),
+                        groupSummary = { groupSummary(it) },
+                        onOpen = {
+                            settingsQuery = ""
+                            selectedGroup = it
+                        },
+                        startIndex = 4
+                    )
+                    SettingsCategoryGroup(
+                        label = "系统",
+                        groups = listOf(SettingsGroup.ADVANCED),
+                        groupSummary = { groupSummary(it) },
+                        onOpen = {
+                            settingsQuery = ""
+                            selectedGroup = it
+                        },
+                        startIndex = 6
+                    )
+                    Text(
+                        "Ech0 Mobile v${BuildConfig.VERSION_NAME} · Material 3 Expressive",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp),
+                        textAlign = TextAlign.Center
+                    )
+                }
+            } else {
+                if (page is SettingsPage.Group) {
+                    SettingsGroupHero(
+                        group = page.group,
+                        summary = groupSummary(page.group)
+                    )
+                }
+            }
+
+            if (page is SettingsPage.Home && settingsQuery.isNotBlank() &&
+                SettingsGroup.entries.any { it.matches(settingsQuery) }
+            ) {
+                Text(
+                    "找到 ${SettingsGroup.entries.count { it.matches(settingsQuery) }} 个相关分组",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp, top = 2.dp)
+                )
+            }
+
+            if (groupVisible(SettingsGroup.ACCOUNT, page)) {
+                if (page is SettingsPage.Home) SettingsGroupHeader(SettingsGroup.ACCOUNT.title)
+                SettingSection("登录与账号") {
+                    val live = Ech0Store.current
+                    val loggedIn = live.username.isNotBlank() || live.accessToken != null
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                when {
+                                    live.username.isNotBlank() -> live.username
+                                    live.accessToken != null -> "已登录（账号信息待刷新）"
+                                    else -> "未登录"
+                                },
+                                style = MaterialTheme.typography.bodyMediumEmphasized
+                            )
+                            Text(
+                                if (live.accessToken != null) "当前使用 Access Token 或账号密码登录"
+                                else "支持账号密码或 Access Token 登录",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        TonalActionButton(onClick = { onOpenLogin?.invoke() }) {
+                            Text(
+                                if (loggedIn) "切换账号" else "去登录",
+                                style = MaterialTheme.typography.labelLargeEmphasized
+                            )
+                        }
                     }
+                }
+                SettingSection("实例") {
+                    val live = Ech0Store.current
                     Field("实例地址（如 https://echo.example.com）", baseUrl) { baseUrl = it }
                     StorageRow(
                         "当前实例",
@@ -849,7 +931,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                             else -> {
                                 val days = ((live.tokenExpiresAt * 1000 - System.currentTimeMillis()) /
                                     86_400_000L).coerceAtLeast(1)
-                                "剩余 $days 天"
+                                if (days > 730) "长期有效" else "剩余 $days 天"
                             }
                         }
                     )
@@ -863,27 +945,51 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
                         )
-                        FilledTonalButton(onClick = { requestSaveBaseUrl() }) {
+                        val urlDirty = baseUrl.trim().trimEnd('/') != live.baseUrl.trimEnd('/')
+                        Button(
+                            onClick = { requestSaveBaseUrl() },
+                            enabled = urlDirty,
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
+                        ) {
                             Text("保存并切换")
                         }
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SettingDivider()
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         if (live.accessToken != null) {
-                            TextButton(onClick = { showLogoutConfirm = true }) {
-                                Text("退出登录", style = MaterialTheme.typography.labelLarge)
-                            }
+                            OutlinedButton(
+                                onClick = { showLogoutConfirm = true },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error
+                                ),
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) { Text("退出登录") }
                         }
-                        TextButton(
+                        OutlinedButton(
                             onClick = {
                                 scope.launch {
                                     Ech0Store.clearCookies()
-                                    message = "Cookie 已清除"
+                                    message = "网页登录状态已清除"
                                 }
-                            }
-                        ) {
-                            Text("清除 Cookie", style = MaterialTheme.typography.labelLarge)
-                        }
+                            },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("清除网页登录", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
+                    Text(
+                        "清除网页登录状态只影响内置浏览器 Cookie，不会退出当前账号。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 SettingSection("已保存实例") {
                     if (savedInstances.isEmpty()) {
@@ -940,14 +1046,14 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
             }
 
             if (groupVisible(SettingsGroup.NETWORK, page)) {
-                if (page is SettingsPage.Search) SettingsGroupHeader(SettingsGroup.NETWORK.title)
-                SettingSection("网络") {
+                if (page is SettingsPage.Home) SettingsGroupHeader(SettingsGroup.NETWORK.title)
+                SettingSection("连接与诊断") {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("测试连接", style = MaterialTheme.typography.bodyMedium)
+                            Text("测试连接", style = MaterialTheme.typography.bodyMediumEmphasized)
                             Text(
                                 "检查实例连通性、接口响应和延迟",
                                 style = MaterialTheme.typography.labelSmall,
@@ -955,9 +1061,9 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        FilledTonalButton(onClick = { checkNetwork() }, enabled = !netChecking) {
+                        TonalActionButton(onClick = { checkNetwork() }, enabled = !netChecking) {
                             if (netChecking) {
-                                Ech0Loading(size = 20.dp, contained = true)
+                                Ech0Loading(size = 18.dp, contained = true)
                                 Spacer(Modifier.width(6.dp))
                             }
                             Text(if (netStatus == null) "开始测试" else "重新测试")
@@ -990,7 +1096,57 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    HorizontalDivider()
+                    SettingDivider()
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("网络诊断", style = MaterialTheme.typography.bodyMediumEmphasized)
+                            Text(
+                                "逐项检查实例各接口的连通性与响应耗时",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedButton(
+                            onClick = { runNetworkDiagnostics() },
+                            enabled = !netDiagRunning,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            if (netDiagRunning) {
+                                Ech0Loading(size = 18.dp, contained = true)
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(if (netDiagRunning) "诊断中" else "运行诊断")
+                        }
+                    }
+                    SettingDivider()
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("请求诊断", style = MaterialTheme.typography.bodyMediumEmphasized)
+                            Text(
+                                "最近 20 条请求的方法、状态与耗时",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                requestRecords = RequestDiagnostics.recent()
+                                showRequestDiagnostics = true
+                            },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) { Text("查看") }
+                    }
+                }
+
+                SettingSection("网络策略") {
                     SettingSwitchRow(
                         title = "慢速实例兼容",
                         subtitle = "把本站 API 读超时放宽到 90 秒，适合自建小主机；上传不受影响",
@@ -998,6 +1154,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                     ) { enabled ->
                         scope.launch { Ech0Store.setSlowInstanceMode(enabled) }
                     }
+                    SettingDivider()
                     SettingSwitchRow(
                         title = "仅 Wi-Fi 加载图片",
                         subtitle = "移动网络下已缓存的图片仍可显示",
@@ -1019,6 +1176,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                     ) { enabled ->
                         scope.launch { Ech0Store.setWifiOnlyUploads(enabled) }
                     }
+                    SettingDivider()
                     SettingSwitchRow(
                         title = "预加载下一页",
                         subtitle = "关闭后滚动到最后一条才加载",
@@ -1035,60 +1193,109 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                             scope.launch { Ech0Store.setFeedCacheTtlMinutes(minutes) }
                         }
                     )
-                    FilledTonalButton(
-                        onClick = { runNetworkDiagnostics() },
-                        enabled = !netDiagRunning
-                    ) {
-                        if (netDiagRunning) {
-                            Ech0Loading(size = 20.dp, contained = true)
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Text("网络诊断")
-                    }
                 }
 
                 SettingSection("流量") {
                     SettingSwitchRow(
                         title = "低流量模式",
-                        subtitle = "省流总开关；下面可以单独控制头像、正文图片和扩展卡片",
+                        subtitle = "省流总开关；开启后可单独控制头像、正文图片和扩展卡片",
                         checked = lowDataMode
                     ) { enabled ->
                         lowDataMode = enabled
                         scope.launch { Ech0Store.setLowDataMode(enabled) }
                     }
                     if (lowDataMode) {
-                        HorizontalDivider()
-                        SettingSwitchRow(
-                            title = "不加载头像",
-                            checked = state.lowDataAvatars
-                        ) { enabled ->
-                            scope.launch { Ech0Store.setLowDataAvatars(enabled) }
-                        }
-                        SettingSwitchRow(
-                            title = "不加载正文图片",
-                            checked = state.lowDataImages
-                        ) { enabled ->
-                            scope.launch { Ech0Store.setLowDataImages(enabled) }
-                        }
-                        SettingSwitchRow(
-                            title = "不加载扩展卡封面",
-                            checked = state.lowDataExtensionCovers
-                        ) { enabled ->
-                            scope.launch { Ech0Store.setLowDataExtensionCovers(enabled) }
-                        }
-                        SettingSwitchRow(
-                            title = "不预取扩展卡信息",
-                            subtitle = "GitHub / B 站 / 推文 / 音乐，点开或播放时再取",
-                            checked = state.lowDataExtensionMeta
-                        ) { enabled ->
-                            scope.launch { Ech0Store.setLowDataExtensionMeta(enabled) }
+                        Surface(
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                SettingSwitchRow(
+                                    title = "不加载头像",
+                                    checked = state.lowDataAvatars
+                                ) { enabled ->
+                                    scope.launch { Ech0Store.setLowDataAvatars(enabled) }
+                                }
+                                SettingSwitchRow(
+                                    title = "不加载正文图片",
+                                    checked = state.lowDataImages
+                                ) { enabled ->
+                                    scope.launch { Ech0Store.setLowDataImages(enabled) }
+                                }
+                                SettingSwitchRow(
+                                    title = "不加载扩展卡封面",
+                                    checked = state.lowDataExtensionCovers
+                                ) { enabled ->
+                                    scope.launch { Ech0Store.setLowDataExtensionCovers(enabled) }
+                                }
+                                SettingSwitchRow(
+                                    title = "不预取扩展卡信息",
+                                    subtitle = "GitHub / B 站 / 推文 / 音乐，点开或播放时再取",
+                                    checked = state.lowDataExtensionMeta
+                                ) { enabled ->
+                                    scope.launch { Ech0Store.setLowDataExtensionMeta(enabled) }
+                                }
+                            }
                         }
                     }
+                }
+
+                SettingSection("自定义网络") {
+                    val uaDirty = uaInput != state.customUserAgent
+                    SettingsField(
+                        label = "自定义 User-Agent（留空用默认）",
+                        value = uaInput,
+                        onChange = { if (it.length <= 300) uaInput = it },
+                        supportingText = if (uaDirty) "已修改，尚未保存" else "修改后对新请求立即生效"
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TonalActionButton(
+                            onClick = {
+                                scope.launch {
+                                    Ech0Store.setCustomUserAgent(uaInput)
+                                    message = "User-Agent 已保存"
+                                }
+                            },
+                            enabled = uaDirty
+                        ) { Text("保存 User-Agent") }
+                    }
+                    SettingDivider()
+                    val proxyDirty = proxyInput.trim() != state.proxyUrl.trim()
+                    SettingsField(
+                        label = "HTTP 代理（host:port，留空关闭）",
+                        value = proxyInput,
+                        onChange = { if (it.length <= 120) proxyInput = it },
+                        supportingText = if (proxyDirty) "已修改，尚未保存" else "错误代理可能导致请求失败"
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TonalActionButton(
+                            onClick = {
+                                if (!top.saltfish.ech0.data.net.HttpClients.isValidProxy(proxyInput)) {
+                                    message = "代理格式应为 host:port"
+                                } else {
+                                    scope.launch {
+                                        Ech0Store.setProxyUrl(proxyInput)
+                                        message = if (proxyInput.isBlank()) "代理已关闭" else "代理已保存，新连接立即生效"
+                                    }
+                                }
+                            },
+                            enabled = proxyDirty
+                        ) { Text("保存代理") }
+                    }
+                    Text(
+                        "代理只影响网络连接，不改变实例地址。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
             if (groupVisible(SettingsGroup.STORAGE, page)) {
-                if (page is SettingsPage.Search) SettingsGroupHeader(SettingsGroup.STORAGE.title)
+                if (page is SettingsPage.Home) SettingsGroupHeader(SettingsGroup.STORAGE.title)
 
             SettingSection("存储") {
                 val stats = storage
@@ -1117,30 +1324,49 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                FlowRow(
-                    maxItemsInEachRow = 3,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    TextButton(onClick = { refreshStorage() }, enabled = !storageBusy) {
-                        Text("刷新", style = MaterialTheme.typography.labelLarge)
+                    OutlinedButton(
+                        onClick = { refreshStorage() },
+                        enabled = !storageBusy,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            Icons.Filled.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("刷新统计", maxLines = 1)
                     }
-                    TextButton(
+                    OutlinedButton(
                         onClick = {
                             runStorageTask("页面缓存已清理") { DiskCache.clearAll(context) }
                         },
-                        enabled = !storageBusy
-                    ) { Text("清理页面", style = MaterialTheme.typography.labelLarge) }
-                    TextButton(
+                        enabled = !storageBusy,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("清理页面", maxLines = 1) }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
                         onClick = {
                             runStorageTask("图片缓存已清理") {
                                 context.imageLoader.memoryCache?.clear()
                                 runCatching { context.imageLoader.diskCache?.clear() }
                             }
                         },
-                        enabled = !storageBusy
-                    ) { Text("清理图片", style = MaterialTheme.typography.labelLarge) }
-                    TextButton(
+                        enabled = !storageBusy,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("清理图片", maxLines = 1) }
+                    OutlinedButton(
                         onClick = {
                             runStorageTask("临时文件已清理") {
                                 context.cacheDir.listFiles()
@@ -1148,23 +1374,33 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                                     ?.forEach { runCatching { it.deleteRecursively() } }
                             }
                         },
-                        enabled = !storageBusy
-                    ) { Text("清理临时", style = MaterialTheme.typography.labelLarge) }
-                    TextButton(
+                        enabled = !storageBusy,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("清理临时", maxLines = 1) }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
                         onClick = {
                             runStorageTask("未被草稿引用的暂存图已清理") {
                                 PublishStore.cleanupOrphanDraftFiles(context)
                             }
                         },
-                        enabled = !storageBusy
-                    ) { Text("清理草稿", style = MaterialTheme.typography.labelLarge) }
+                        enabled = !storageBusy,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("清理草稿", maxLines = 1) }
+                    Spacer(Modifier.weight(1f))
                 }
                 Text(
                     "清理页面缓存不会退出登录；清理草稿只删除未被草稿引用的暂存图。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                HorizontalDivider()
+                SettingDivider()
                 Text("图片磁盘缓存上限", style = MaterialTheme.typography.bodyMedium)
                 val cacheOptions = listOf(150 to "150 MB", 300 to "300 MB", 500 to "500 MB")
                 Ech0ChoiceGroup(
@@ -1179,6 +1415,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                SettingDivider()
                 SettingSwitchRow(
                     title = "自动清理缓存",
                     subtitle = "可用空间低于 500 MB 时自动清理图片和页面缓存",
@@ -1187,16 +1424,37 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                     scope.launch { Ech0Store.setAutoCleanCache(enabled) }
                 }
             }
+
+            ImageBedSection(
+                config = imageBedConfig,
+                onConfigChange = { imageBedConfig = it },
+                tokenInput = imageBedTokenInput,
+                onTokenInputChange = { imageBedTokenInput = it },
+                hasSavedToken = state.imageBed.token.isNotBlank(),
+                cacheDir = context.cacheDir
+            )
             }
 
             if (groupVisible(SettingsGroup.APPEARANCE, page)) {
-                if (page is SettingsPage.Search) SettingsGroupHeader(SettingsGroup.APPEARANCE.title)
+                if (page is SettingsPage.Home) SettingsGroupHeader(SettingsGroup.APPEARANCE.title)
 
-            SettingSection("阅读") {
-                Text(
-                    "正文字号 · ${(textScale * 100).toInt()}%",
-                    style = MaterialTheme.typography.bodyMedium
-                )
+            SettingSection("字体与排版") {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "正文字号 · ${(textScale * 100).toInt()}%",
+                        style = MaterialTheme.typography.bodyMediumEmphasized,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (kotlin.math.abs(textScale - 1f) > 0.005f) {
+                        TextButton(onClick = {
+                            textScale = 1f
+                            scope.launch { Ech0Store.setTextScale(1f) }
+                        }) { Text("重置为 100%", style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
                 Ech0Slider(
                     value = textScale,
                     onValueChange = { textScale = it },
@@ -1211,6 +1469,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                SettingDivider()
                 Text("行距", style = MaterialTheme.typography.bodyMedium)
                 val lineOptions = listOf(0.9f to "紧凑", 1f to "标准", 1.2f to "宽松")
                 Ech0ChoiceGroup(
@@ -1223,6 +1482,18 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                         scope.launch { Ech0Store.setLineHeightScale(scale) }
                     }
                 )
+                Text("代码字体", style = MaterialTheme.typography.bodyMedium)
+                val codeOptions = listOf("monospace" to "等宽", "serif" to "衬线")
+                Ech0ChoiceGroup(
+                    options = codeOptions,
+                    selected = state.codeFont,
+                    onSelect = { font ->
+                        scope.launch { Ech0Store.setCodeFont(font) }
+                    }
+                )
+            }
+
+            SettingSection("内容与媒体") {
                 Text("链接打开方式", style = MaterialTheme.typography.bodyMedium)
                 val linkOptions = listOf("inApp" to "应用内", "system" to "系统浏览器")
                 Ech0ChoiceGroup(
@@ -1241,15 +1512,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                         scope.launch { Ech0Store.setFeedImageQuality(quality) }
                     }
                 )
-                Text("代码字体", style = MaterialTheme.typography.bodyMedium)
-                val codeOptions = listOf("monospace" to "等宽", "serif" to "衬线")
-                Ech0ChoiceGroup(
-                    options = codeOptions,
-                    selected = state.codeFont,
-                    onSelect = { font ->
-                        scope.launch { Ech0Store.setCodeFont(font) }
-                    }
-                )
+                SettingDivider()
                 SettingSwitchRow(
                     title = "自动播放 GIF",
                     subtitle = "关闭后只显示第一帧；修改后下次启动生效",
@@ -1273,7 +1536,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                 }
             }
 
-            SettingSection("外观") {
+            SettingSection("主题与显示") {
                 val options = listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色")
                 Ech0ChoiceGroup(
                     options = options,
@@ -1283,13 +1546,12 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                         scope.launch { Ech0Store.setThemeMode(mode) }
                     }
                 )
-
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("动态取色", style = MaterialTheme.typography.bodyMedium)
+                        Text("动态取色", style = MaterialTheme.typography.bodyMediumEmphasized)
                         Text(
                             "使用系统壁纸的颜色（Android 12+）",
                             style = MaterialTheme.typography.labelSmall,
@@ -1306,7 +1568,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                         }
                     )
                 }
-
+                SettingDivider()
                 SettingSwitchRow(
                     title = "纯黑模式（AMOLED）",
                     subtitle = "深色模式下使用纯黑背景，更省电",
@@ -1328,6 +1590,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                 ) { enabled ->
                     scope.launch { Ech0Store.setReduceMotion(enabled) }
                 }
+                SettingDivider()
                 Text("状态栏图标", style = MaterialTheme.typography.bodyMedium)
                 val statusOptions = listOf("auto" to "自动", "light" to "浅色", "dark" to "深色")
                 Ech0ChoiceGroup(
@@ -1337,11 +1600,14 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                         scope.launch { Ech0Store.setStatusBarIconMode(mode) }
                     }
                 )
+            }
 
+            SettingSection("主题色与背景") {
                 if (!dynamicColor) {
-                    Text("主题色", style = MaterialTheme.typography.labelMedium)
+                    Text("主题色", style = MaterialTheme.typography.bodyMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         AccentPresets.forEach { (seed, label) ->
+                            val selected = accentSeed == seed
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
@@ -1354,34 +1620,68 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                             ) {
                                 Box(
                                     Modifier
-                                        .size(28.dp)
+                                        .size(32.dp)
                                         .clip(CircleShape)
                                         .background(Color(seed))
+                                        .border(
+                                            width = if (selected) 2.dp else 1.dp,
+                                            color = if (selected) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.outlineVariant,
+                                            shape = CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            Icons.Filled.Check,
+                                            contentDescription = "当前主题色",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Text(label, style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        ColorWheelPicker(
-                            color = Color(accentSeed),
-                            onColorChange = {
-                                accentSeed = it.toArgb().toLong() and 0xFFFFFFFFL
-                            }
-                        )
-                    }
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                    TextButton(
+                        onClick = { showCustomAccent = !showCustomAccent },
+                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp)
                     ) {
                         Text(
-                            "拖动色盘 · #%06X".format(accentSeed and 0xFFFFFFL),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            if (showCustomAccent) "收起自定义颜色"
+                            else "自定义颜色 · #%06X".format(accentSeed and 0xFFFFFFL),
+                            style = MaterialTheme.typography.labelLarge
                         )
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = { accentSeed = 0xFF0B57D0 }) {
-                            Text("恢复默认", style = MaterialTheme.typography.labelSmall)
+                    }
+                    if (showCustomAccent) {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            ColorWheelPicker(
+                                color = Color(accentSeed),
+                                onColorChange = {
+                                    accentSeed = it.toArgb().toLong() and 0xFFFFFFFFL
+                                }
+                            )
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "拖动色盘 · #%06X".format(accentSeed and 0xFFFFFFL),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { accentSeed = 0xFF0B57D0 }) {
+                                Text("恢复默认", style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
                     // 拖动时即时预览，停止 180ms 后再落盘，避免高频写 DataStore
@@ -1391,9 +1691,10 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                             Ech0Store.setAccentSeed(accentSeed)
                         }
                     }
+                    SettingDivider()
                 }
 
-                Text("背景", style = MaterialTheme.typography.labelMedium)
+                Text("背景", style = MaterialTheme.typography.bodyMedium)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1421,7 +1722,26 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                                         else MaterialTheme.colorScheme.outlineVariant,
                                         shape = MaterialTheme.shapes.medium
                                     )
-                            )
+                            ) {
+                                if (selected) {
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Check,
+                                            contentDescription = "当前背景",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 label,
@@ -1446,7 +1766,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    FilledTonalButton(
+                    TonalActionButton(
                         onClick = {
                             backgroundPicker.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -1488,15 +1808,20 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                                 TextButton(onClick = {
                                     cropUri = Uri.fromFile(File(backgroundImage))
                                 }) { Text("重新剪裁", style = MaterialTheme.typography.labelSmall) }
-                                TextButton(onClick = {
-                                    runCatching { File(backgroundImage).delete() }
-                                    backgroundImage = ""
-                                    if (backgroundStyle == "custom") {
-                                        backgroundStyle = "default"
-                                        scope.launch { Ech0Store.setBackgroundStyle("default") }
-                                    }
-                                    scope.launch { Ech0Store.setBackgroundImage("") }
-                                }) { Text("删除", style = MaterialTheme.typography.labelSmall) }
+                                TextButton(
+                                    onClick = {
+                                        runCatching { File(backgroundImage).delete() }
+                                        backgroundImage = ""
+                                        if (backgroundStyle == "custom") {
+                                            backgroundStyle = "default"
+                                            scope.launch { Ech0Store.setBackgroundStyle("default") }
+                                        }
+                                        scope.launch { Ech0Store.setBackgroundImage("") }
+                                    },
+                                    colors = ButtonDefaults.textButtonColors(
+                                        contentColor = MaterialTheme.colorScheme.error
+                                    )
+                                ) { Text("删除", style = MaterialTheme.typography.labelSmall) }
                             }
                         }
                     }
@@ -1526,10 +1851,22 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                         )
                     }
                 }
-                Text(
-                    "背景暗化 · ${(backgroundDim * 100).toInt()}%",
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                SettingDivider()
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "背景暗化 · ${(backgroundDim * 100).toInt()}%",
+                        style = MaterialTheme.typography.bodyMediumEmphasized,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (backgroundDim > 0.005f) {
+                        TextButton(onClick = { backgroundDim = 0f }) {
+                            Text("重置为 0%", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
                 Ech0Slider(
                     value = backgroundDim,
                     onValueChange = { backgroundDim = it },
@@ -1545,10 +1882,10 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
             }
 
             if (groupVisible(SettingsGroup.CONTENT, page)) {
-                if (page is SettingsPage.Search) SettingsGroupHeader(SettingsGroup.CONTENT.title)
+                if (page is SettingsPage.Home) SettingsGroupHeader(SettingsGroup.CONTENT.title)
 
-            SettingSection("编辑") {
-                Text("默认图片画质", style = MaterialTheme.typography.bodyMedium)
+            SettingSection("图片与发布") {
+                Text("默认图片画质", style = MaterialTheme.typography.bodyMediumEmphasized)
                 Ech0ChoiceGroup(
                     options = listOf(
                         "compressed" to "压缩",
@@ -1602,7 +1939,8 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Text("默认图片格式", style = MaterialTheme.typography.bodyMedium)
+                SettingDivider()
+                Text("默认图片格式", style = MaterialTheme.typography.bodyMediumEmphasized)
                 Ech0ChoiceGroup(
                     options = listOf(
                         "webp" to "WebP",
@@ -1621,7 +1959,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Text("默认图片布局", style = MaterialTheme.typography.bodyMedium)
+                Text("默认图片布局", style = MaterialTheme.typography.bodyMediumEmphasized)
                 val layoutOptions = listOf(
                     "waterfall" to "瀑布流",
                     "grid" to "网格",
@@ -1642,6 +1980,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                SettingDivider()
                 SettingSwitchRow(
                     title = "默认私密",
                     subtitle = "新说说默认仅自己可见",
@@ -1649,24 +1988,32 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                 ) { enabled ->
                     scope.launch { Ech0Store.setDefaultPrivate(enabled) }
                 }
-                OutlinedTextField(
+                SettingDivider()
+                val parsedDefaultTags = defaultTagsInput.split(',', '，', ' ')
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                val tagsDirty = parsedDefaultTags != state.defaultTags
+                SettingsField(
+                    label = "默认标签（逗号或空格分隔，最多 5 个）",
                     value = defaultTagsInput,
-                    onValueChange = { if (it.length <= 200) defaultTagsInput = it },
-                    label = { Text("默认标签（逗号分隔，最多 5 个）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    onChange = { if (it.length <= 200) defaultTagsInput = it },
+                    supportingText = if (tagsDirty) "已修改，尚未保存" else null
                 )
-                TextButton(onClick = {
-                    scope.launch {
-                        Ech0Store.setDefaultTags(
-                            defaultTagsInput.split(',', '，', ' ')
-                                .map { it.trim() }
-                                .filter { it.isNotBlank() }
-                        )
-                        message = "默认标签已保存"
-                    }
-                }) { Text("保存默认标签", style = MaterialTheme.typography.labelLarge) }
-                Text("同时上传数量", style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TonalActionButton(
+                        onClick = {
+                            scope.launch {
+                                Ech0Store.setDefaultTags(parsedDefaultTags)
+                                message = "默认标签已保存"
+                            }
+                        },
+                        enabled = tagsDirty
+                    ) { Text("保存默认标签") }
+                }
+            }
+
+            SettingSection("上传与草稿") {
+                Text("同时上传数量", style = MaterialTheme.typography.bodyMediumEmphasized)
                 val concurrencyOptions = listOf(1 to "1", 2 to "2", 3 to "3")
                 Ech0ChoiceGroup(
                     options = concurrencyOptions,
@@ -1675,6 +2022,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                         scope.launch { Ech0Store.setUploadConcurrency(value) }
                     }
                 )
+                SettingDivider()
                 SettingSwitchRow(
                     title = "上传前移除 EXIF",
                     subtitle = "原图模式会以高质量重新编码，去除拍摄位置等信息",
@@ -1682,7 +2030,8 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                 ) { enabled ->
                     scope.launch { Ech0Store.setStripExif(enabled) }
                 }
-                Text("上传失败重试", style = MaterialTheme.typography.bodyMedium)
+                SettingDivider()
+                Text("上传失败重试", style = MaterialTheme.typography.bodyMediumEmphasized)
                 val retryOptions = listOf(0 to "不重试", 1 to "1 次", 2 to "2 次")
                 Ech0ChoiceGroup(
                     options = retryOptions,
@@ -1691,6 +2040,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                         scope.launch { Ech0Store.setUploadRetryCount(value) }
                     }
                 )
+                SettingDivider()
                 SettingSwitchRow(
                     title = "发布前确认",
                     subtitle = "点击发表后再确认一次，避免误触",
@@ -1703,7 +2053,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("自动保存草稿", style = MaterialTheme.typography.bodyMedium)
+                        Text("自动保存草稿", style = MaterialTheme.typography.bodyMediumEmphasized)
                         Text(
                             if (promptSaveDraft) {
                                 "关闭编辑器时会先询问是否保存"
@@ -1732,7 +2082,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("自动填写默认身份", style = MaterialTheme.typography.bodyMedium)
+                        Text("自动填写默认身份", style = MaterialTheme.typography.bodyMediumEmphasized)
                         Text(
                             "评论时直接用下面的昵称、邮箱和网站",
                             style = MaterialTheme.typography.labelSmall,
@@ -1756,31 +2106,24 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                     )
                 }
                 if (commentUseDefault) {
-                    OutlinedTextField(
+                    SettingDivider()
+                    SettingsField(
+                        label = "昵称",
                         value = commentNickname,
-                        onValueChange = { if (it.length <= 60) commentNickname = it },
-                        label = { Text("昵称") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        onChange = { if (it.length <= 60) commentNickname = it }
                     )
-                    OutlinedTextField(
+                    SettingsField(
+                        label = "邮箱（必填，不会公开）",
                         value = commentEmail,
-                        onValueChange = { if (it.length <= 120) commentEmail = it },
-                        label = { Text("邮箱（必填，不会公开）") },
-                        singleLine = true,
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Email
-                        ),
-                        modifier = Modifier.fillMaxWidth()
+                        onChange = { if (it.length <= 120) commentEmail = it },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
                     )
-                    OutlinedTextField(
+                    SettingsField(
+                        label = "网站（可选）",
                         value = commentWebsite,
-                        onValueChange = { if (it.length <= 200) commentWebsite = it },
-                        label = { Text("网站（可选）") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        onChange = { if (it.length <= 200) commentWebsite = it }
                     )
-                    FilledTonalButton(
+                    Button(
                         onClick = {
                             scope.launch {
                                 Ech0Store.setCommentIdentity(
@@ -1800,8 +2143,8 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                HorizontalDivider()
-                Text("评论排序", style = MaterialTheme.typography.bodyMedium)
+                SettingDivider()
+                Text("评论排序", style = MaterialTheme.typography.bodyMediumEmphasized)
                 val sortOptions = listOf("oldest" to "最早", "newest" to "最新")
                 Ech0ChoiceGroup(
                     options = sortOptions,
@@ -1810,6 +2153,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                         scope.launch { Ech0Store.setCommentSort(value) }
                     }
                 )
+                SettingDivider()
                 SettingSwitchRow(
                     title = "发送评论前确认",
                     subtitle = "点击发送后再确认一次",
@@ -1817,129 +2161,82 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                 ) { enabled ->
                     scope.launch { Ech0Store.setCommentConfirm(enabled) }
                 }
-                TextButton(onClick = {
-                    scope.launch {
-                        Ech0Store.clearCommentDrafts()
-                        message = "评论草稿已清除"
-                    }
-                }) { Text("清除评论草稿", style = MaterialTheme.typography.labelLarge) }
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            Ech0Store.clearCommentDrafts()
+                            message = "评论草稿已清除"
+                        }
+                    },
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp)
+                ) { Text("清除评论草稿", style = MaterialTheme.typography.labelLarge) }
             }
             }
 
             if (groupVisible(SettingsGroup.ADVANCED, page)) {
-                if (page is SettingsPage.Search) SettingsGroupHeader(SettingsGroup.ADVANCED.title)
+                if (page is SettingsPage.Home) SettingsGroupHeader(SettingsGroup.ADVANCED.title)
 
-            SettingSection("高级 · Access Token 登录") {
-                Field("粘贴 Access Token（可选）", tokenInput, ImeAction.Done) { tokenInput = it }
-                FilledTonalButton(
-                    onClick = {
-                        scope.launch {
-                            if (tokenInput.isBlank()) {
-                                message = "请先粘贴 Token"
-                                return@launch
-                            }
-                            Ech0Store.setToken(tokenInput.trim(), System.currentTimeMillis() / 1000 + 365 * 86400 * 10)
-                            runCatching {
-                                val u = SiteStore.currentUser(force = true)
-                                Ech0Store.setUser(u.username, u.is_admin, u.avatar.orEmpty(), u.id)
-                                runCatching { SiteStore.hello(force = true) }
-                                message = "Token 有效 · ${u.username}（${roleLabel(Ech0Store.current, u.is_admin)}）"
-                            }.rethrowCancellationLike().onFailure { message = it.userMessage() }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("验证并保存")
-                }
-            }
-
-            ImageBedSection(
-                config = imageBedConfig,
-                onConfigChange = { imageBedConfig = it },
-                tokenInput = imageBedTokenInput,
-                onTokenInputChange = { imageBedTokenInput = it },
-                hasSavedToken = state.imageBed.token.isNotBlank(),
-                cacheDir = context.cacheDir
-            )
-
-            SettingSection("请求与网络") {
+            SettingSection("备份与迁移") {
                 Row(
                     Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("请求诊断", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            "最近 20 条请求的方法、状态、耗时；不记录 Token 和请求体",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    TextButton(onClick = {
-                        requestRecords = RequestDiagnostics.recent()
-                        showRequestDiagnostics = true
-                    }) { Text("查看") }
+                    OutlinedButton(
+                        onClick = {
+                            exportSettingsLauncher.launch(
+                                "ech0-settings-${System.currentTimeMillis()}.json"
+                            )
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("导出设置", maxLines = 1) }
+                    OutlinedButton(
+                        onClick = {
+                            importSettingsLauncher.launch(arrayOf("application/json", "text/*"))
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("导入设置", maxLines = 1) }
                 }
-                OutlinedTextField(
-                    value = uaInput,
-                    onValueChange = { if (it.length <= 300) uaInput = it },
-                    label = { Text("自定义 User-Agent（留空用默认）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                TextButton(onClick = {
-                    scope.launch {
-                        Ech0Store.setCustomUserAgent(uaInput)
-                        message = "User-Agent 已保存"
-                    }
-                }) { Text("保存 User-Agent", style = MaterialTheme.typography.labelLarge) }
-                OutlinedTextField(
-                    value = proxyInput,
-                    onValueChange = { if (it.length <= 120) proxyInput = it },
-                    label = { Text("HTTP 代理（host:port，留空关闭）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                TextButton(onClick = {
-                    if (!top.saltfish.ech0.data.net.HttpClients.isValidProxy(proxyInput)) {
-                        message = "代理格式应为 host:port"
-                        return@TextButton
-                    }
-                    scope.launch {
-                        Ech0Store.setProxyUrl(proxyInput)
-                        message = if (proxyInput.isBlank()) "代理已关闭" else "代理已保存，新连接立即生效"
-                    }
-                }) { Text("保存代理", style = MaterialTheme.typography.labelLarge) }
                 Text(
-                    "代理只影响网络连接，不改变实例地址；错误代理可能导致请求失败。",
+                    "导出不包含 Token、Cookie、草稿、队列和评论邮箱。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            SettingSection("数据与维护") {
-                FlowRow(
-                    maxItemsInEachRow = 2,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+            SettingSection("重置与清除") {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    TextButton(onClick = {
-                        exportSettingsLauncher.launch(
-                            "ech0-settings-${System.currentTimeMillis()}.json"
-                        )
-                    }) { Text("导出设置", style = MaterialTheme.typography.labelLarge) }
-                    TextButton(onClick = {
-                        importSettingsLauncher.launch(arrayOf("application/json", "text/*"))
-                    }) { Text("导入设置", style = MaterialTheme.typography.labelLarge) }
-                    TextButton(onClick = { showResetConfirm = true }) {
-                        Text("重置设置", style = MaterialTheme.typography.labelLarge)
-                    }
-                    TextButton(onClick = { showLogoutConfirm = true }) {
-                        Text("清除登录", style = MaterialTheme.typography.labelLarge)
-                    }
+                    OutlinedButton(
+                        onClick = { showResetConfirm = true },
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        ),
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("重置设置", maxLines = 1) }
+                    OutlinedButton(
+                        onClick = { showLogoutConfirm = true },
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        ),
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("清除登录", maxLines = 1) }
                 }
                 Text(
-                    "导出不包含 Token、Cookie、草稿、队列和评论邮箱；重置设置会保留登录、草稿、缓存和已填写的图床配置（仅关闭图床开关）。",
+                    "重置设置会保留登录、草稿、缓存和图床配置（仅关闭开关）；清除登录会退出账号并清空当前实例缓存。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1954,26 +2251,34 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                     autoCheckUpdate = enabled
                     scope.launch { Ech0Store.setAutoCheckAppUpdate(enabled) }
                 }
-                Text("检查间隔", style = MaterialTheme.typography.bodyMedium)
-                val intervalOptions = listOf(24 to "24 小时", 168 to "7 天", 0 to "手动")
-                Ech0ChoiceGroup(
-                    options = intervalOptions,
-                    selected = state.updateCheckIntervalHours,
-                    onSelect = { hours ->
-                        scope.launch { Ech0Store.setUpdateCheckIntervalHours(hours) }
+                Box(Modifier.fillMaxWidth().alpha(if (autoCheckUpdate) 1f else 0.42f)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("检查间隔", style = MaterialTheme.typography.bodyMediumEmphasized)
+                        val intervalOptions = listOf(24 to "24 小时", 168 to "7 天", 0 to "手动")
+                        Ech0ChoiceGroup(
+                            options = intervalOptions,
+                            selected = state.updateCheckIntervalHours,
+                            onSelect = { hours ->
+                                if (autoCheckUpdate) {
+                                    scope.launch { Ech0Store.setUpdateCheckIntervalHours(hours) }
+                                }
+                            }
+                        )
                     }
-                )
-                FilledTonalButton(
+                }
+                Button(
                     onClick = { checkUpdateNow() },
-                    enabled = !updateChecking
+                    enabled = !updateChecking,
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
                 ) {
                     if (updateChecking) {
-                        Ech0Loading(size = 20.dp, contained = true)
+                        Ech0Loading(size = 18.dp, contained = true)
                         Spacer(Modifier.width(6.dp))
                     }
                     Text("立即检查更新")
                 }
-                StorageRow("当前版本", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                SettingDivider()
+                StorageRow("当前版本", BuildConfig.VERSION_NAME)
                 StorageRow(
                     "当前实例",
                     state.serverName.ifBlank { hostOf(state.baseUrl) }.ifBlank { "未配置" }
@@ -1983,8 +2288,6 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
-            }
             }
             }
 
@@ -2244,6 +2547,64 @@ private fun SettingsTopBar(
     OverlayTopBar(title = title, onClose = onClose, actions = actions)
 }
 
+/** 设置页统一的主操作 tonal 按钮：使用 primaryContainer，避免和未选中选项的灰底混淆 */
+@Composable
+private fun TonalActionButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+    content: @Composable RowScope.() -> Unit
+) {
+    FilledTonalButton(
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        colors = ButtonDefaults.filledTonalButtonColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+        ),
+        contentPadding = contentPadding,
+        content = content
+    )
+}
+
+/** 设置页统一输入框：圆角与登录页 Field 一致，支持禁用/多行/辅助说明 */
+@Composable
+private fun SettingsField(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    enabled: Boolean = true,
+    singleLine: Boolean = true,
+    maxLines: Int = if (singleLine) 1 else 4,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    supportingText: String? = null
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        enabled = enabled,
+        singleLine = singleLine,
+        maxLines = maxLines,
+        shape = MaterialTheme.shapes.large,
+        visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
+        supportingText = supportingText?.let { text ->
+            { Text(text, style = MaterialTheme.typography.labelSmall) }
+        },
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun SettingDivider() {
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+}
+
 @Composable
 private fun SettingSwitchRow(
     title: String,
@@ -2286,6 +2647,7 @@ private fun ImageBedSection(
 ) {
     val scope = rememberCoroutineScope()
     var advanced by remember { mutableStateOf(false) }
+    var showInfo by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
     var statusOk by remember { mutableStateOf<Boolean?>(null) }
     var testing by remember { mutableStateOf(false) }
@@ -2296,20 +2658,26 @@ private fun ImageBedSection(
     }
 
     SettingSection("图床上传") {
-        Ech0ChoiceGroup(
-            options = ImageBedPreset.entries.map { it.id to it.label },
-            selected = config.preset,
-            onSelect = { id ->
-                val preset = ImageBedPreset.entries.first { it.id == id }
-                if (config.preset != preset.id) {
-                    // 切换图床必须清空旧凭证并关闭开关，避免下一次上传用空 Token 失败
-                    persist(config.withPresetDefaults(preset))
-                    onTokenInputChange("")
-                    status = "已切换到 ${preset.label}，请重新填写 Token 后再打开开关"
-                    statusOk = null
-                }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ImageBedPreset.entries.forEach { preset ->
+                ImageBedPresetChip(
+                    label = preset.label,
+                    selected = config.preset == preset.id,
+                    onClick = {
+                        if (config.preset != preset.id) {
+                            // 切换图床必须清空旧凭证并关闭开关，避免下一次上传用空 Token 失败
+                            persist(config.withPresetDefaults(preset))
+                            onTokenInputChange("")
+                            status = "已切换到 ${preset.label}，请重新填写 Token 后再打开开关"
+                            statusOk = null
+                        }
+                    }
+                )
             }
-        )
+        }
         SettingSwitchRow(
             title = "上传到图床",
             subtitle = "开启时图片先传到图床，图床返回图片链接；关闭时仍走实例本地存储",
@@ -2331,40 +2699,29 @@ private fun ImageBedSection(
             }
         }
         if (config.presetOrNull().endpointEditable) {
-            OutlinedTextField(
+            SettingsField(
+                label = "上传地址（含 /api 路径）",
                 value = config.endpoint,
-                onValueChange = { onConfigChange(config.copy(endpoint = it.trim())) },
-                label = { Text("上传地址（含 /api 路径）") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
+                onChange = { onConfigChange(config.copy(endpoint = it.trim())) }
             )
         }
-        OutlinedTextField(
+        SettingsField(
+            label = if (hasSavedToken) "Token（已保存，留空保持不变）" else "Token",
             value = tokenInput,
-            onValueChange = { onTokenInputChange(it.trim()) },
-            label = {
-                Text(if (hasSavedToken) "Token（已保存，留空保持不变）" else "Token")
-            },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth()
+            onChange = { onTokenInputChange(it.trim()) },
+            visualTransformation = PasswordVisualTransformation()
         )
         if (config.albumField.isNotBlank()) {
-            OutlinedTextField(
+            SettingsField(
+                label = if (config.albumField == "album_id") "相册 ID（可留空）" else "相册名（可留空）",
                 value = config.album,
-                onValueChange = {
-                    if (it.length <= 60) onConfigChange(config.copy(album = it))
-                },
-                label = {
-                    Text(
-                        if (config.albumField == "album_id") "相册 ID（可留空）" else "相册名（可留空）"
-                    )
-                },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
+                onChange = { if (it.length <= 60) onConfigChange(config.copy(album = it)) }
             )
         }
-        TextButton(onClick = { advanced = !advanced }) {
+        TextButton(
+            onClick = { advanced = !advanced },
+            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp)
+        ) {
             Text(
                 if (advanced) "收起高级参数" else "高级参数（字段名 / JSON 路径）",
                 style = MaterialTheme.typography.labelLarge
@@ -2389,20 +2746,13 @@ private fun ImageBedSection(
             ImageBedField("相册字段名（留空不发）", config.albumField) {
                 onConfigChange(config.copy(albumField = it))
             }
-            OutlinedTextField(
+            SettingsField(
+                label = "额外表单字段（JSON 对象）",
                 value = config.extraFieldsJson,
-                onValueChange = {
-                    if (it.length <= 400) onConfigChange(config.copy(extraFieldsJson = it))
-                },
-                label = { Text("额外表单字段（JSON 对象）") },
-                supportingText = {
-                    Text(
-                        "例如 {\"strategy_id\":\"1\"}，按图床文档填写",
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                },
+                onChange = { if (it.length <= 400) onConfigChange(config.copy(extraFieldsJson = it)) },
+                singleLine = false,
                 maxLines = 3,
-                modifier = Modifier.fillMaxWidth()
+                supportingText = "例如 {\"strategy_id\":\"1\"}，按图床文档填写"
             )
             ImageBedField("图片地址 JSON 路径", config.urlPath) {
                 onConfigChange(config.copy(urlPath = it))
@@ -2417,8 +2767,12 @@ private fun ImageBedSection(
                 onConfigChange(config.copy(errorPath = it))
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalButton(
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
                 onClick = {
                     scope.launch {
                         val token = tokenInput.trim().ifBlank { config.token }
@@ -2449,11 +2803,12 @@ private fun ImageBedSection(
                         statusOk = true
                     }
                 },
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 Text("保存图床设置")
             }
-            TextButton(
+            OutlinedButton(
                 onClick = {
                     scope.launch {
                         val token = tokenInput.trim().ifBlank { config.token }
@@ -2489,16 +2844,57 @@ private fun ImageBedSection(
                             }
                     }
                 },
-                enabled = !testing
+                enabled = !testing,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 if (testing) {
-                    Ech0Loading(size = 20.dp, contained = true)
+                    Ech0Loading(size = 18.dp, contained = true)
                     Spacer(Modifier.width(6.dp))
                 }
                 Text("测试图床")
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        status?.let { text ->
+            val statusColor = when (statusOk) {
+                true -> MaterialTheme.colorScheme.primary
+                false -> MaterialTheme.colorScheme.error
+                null -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = when (statusOk) {
+                    true -> MaterialTheme.colorScheme.secondaryContainer
+                    false -> MaterialTheme.colorScheme.errorContainer
+                    null -> MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        when (statusOk) {
+                            true -> "✓"
+                            false -> "✗"
+                            null -> "…"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = statusColor
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = statusColor
+                    )
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             TextButton(
                 onClick = {
                     scope.launch {
@@ -2511,7 +2907,8 @@ private fun ImageBedSection(
                         statusOk = true
                     }
                 },
-                enabled = config.token.isNotBlank() || tokenInput.isNotBlank()
+                enabled = config.token.isNotBlank() || tokenInput.isNotBlank(),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
             ) {
                 Text("清除 Token", style = MaterialTheme.typography.labelLarge)
             }
@@ -2530,54 +2927,69 @@ private fun ImageBedSection(
                 Text("恢复默认", style = MaterialTheme.typography.labelLarge)
             }
         }
-        status?.let { text ->
-            val statusColor = when (statusOk) {
-                true -> MaterialTheme.colorScheme.primary
-                false -> MaterialTheme.colorScheme.error
-                null -> MaterialTheme.colorScheme.onSurfaceVariant
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    when (statusOk) {
-                        true -> "✓"
-                        false -> "✗"
-                        null -> "…"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = statusColor
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = statusColor
-                )
-            }
-        }
         Text(
             config.presetOrNull().hint,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.primary
         )
-        Text(
-            "Token 用 Android Keystore 加密后只保存在本机。启用后，编辑器和离线发布队列里的图片都会先传到图床，再通过 /api/files/external 登记外链（${
-                if (localServerCaps().memberPublish) "需要登录账号" else "需要管理员账号"
-            }）；删除说说只解除实例登记，不会删除图床上的原图。测试图床会在图床留下一张 1×1 测试图。",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        TextButton(
+            onClick = { showInfo = !showInfo },
+            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp)
+        ) {
+            Text(
+                if (showInfo) "收起说明" else "使用说明",
+                style = MaterialTheme.typography.labelLarge
+            )
+        }
+        if (showInfo) {
+            Text(
+                "Token 用 Android Keystore 加密后只保存在本机。启用后，编辑器和离线发布队列里的图片都会先传到图床，再通过 /api/files/external 登记外链（${
+                    if (localServerCaps().memberPublish) "需要登录账号" else "需要管理员账号"
+                }）；删除说说只解除实例登记，不会删除图床上的原图。测试图床会在图床留下一张 1×1 测试图。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
 @Composable
 private fun ImageBedField(label: String, value: String, onChange: (String) -> Unit) {
-    OutlinedTextField(
+    SettingsField(
+        label = label,
         value = value,
-        onValueChange = { if (it.length <= 200) onChange(it) },
-        label = { Text(label) },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth()
+        onChange = { if (it.length <= 200) onChange(it) }
     )
+}
+
+@Composable
+private fun ImageBedPresetChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = MaterialTheme.shapes.small,
+        color = if (selected) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
+        else MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.ech0PressScale(interaction, pressedScale = 0.95f)
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (selected) {
+                Icon(
+                    Icons.Filled.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(label, style = MaterialTheme.typography.labelLarge)
+        }
+    }
 }
 
 @Composable
@@ -2612,19 +3024,109 @@ private fun SettingsGroupHeader(title: String) {
 
 @Composable
 private fun SettingSection(title: String, content: @Composable () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().ech0Enter(key = "setting_section_$title"),
-        shape = MaterialTheme.shapes.largeIncreased,
-        colors = ech0CardColors(),
-        border = ech0CardBorder()
+    Column(
+        Modifier.fillMaxWidth().ech0Enter(key = "setting_section_$title"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmallEmphasized,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 4.dp, top = 6.dp)
+        )
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.largeIncreased,
+            colors = ech0CardColors(),
+            border = ech0CardBorder()
+        ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                content()
+            }
+        }
+    }
+}
+
+private fun settingsGroupIcon(group: SettingsGroup): androidx.compose.ui.graphics.vector.ImageVector =
+    when (group) {
+        SettingsGroup.ACCOUNT -> Icons.Filled.Person
+        SettingsGroup.NETWORK -> Icons.Filled.Wifi
+        SettingsGroup.STORAGE -> Icons.Filled.Storage
+        SettingsGroup.APPEARANCE -> Icons.Filled.Palette
+        SettingsGroup.CONTENT -> Icons.Filled.EditNote
+        SettingsGroup.ADVANCED -> Icons.Filled.Settings
+    }
+
+/** 设置首页的分类分组：小标题 + 单卡片多行（M3 ListItem 样式，带按压反馈与入场） */
+@Composable
+private fun SettingsCategoryGroup(
+    label: String,
+    groups: List<SettingsGroup>,
+    groupSummary: (SettingsGroup) -> String,
+    onOpen: (SettingsGroup) -> Unit,
+    startIndex: Int
+) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLargeEmphasized,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+        )
+        Card(
+            shape = MaterialTheme.shapes.largeIncreased,
+            colors = ech0CardColors(),
+            border = ech0CardBorder(),
+            modifier = Modifier.fillMaxWidth().ech0Enter(index = startIndex, key = "settings_section_$label")
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                groups.forEachIndexed { index, group ->
+                    if (index > 0) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 72.dp, end = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                        )
+                    }
+                    SettingsListRow(
+                        icon = settingsGroupIcon(group),
+                        title = group.title,
+                        valueText = groupSummary(group),
+                        iconBadge = true,
+                        chevron = true,
+                        onClick = { onOpen(group) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 分组页头部：形状徽章 + 分组标题 + 当前配置摘要 */
+@Composable
+private fun SettingsGroupHero(group: SettingsGroup, summary: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Ech0ShapeBadge(
+            icon = settingsGroupIcon(group),
+            size = 52.dp,
+            iconSize = 26.dp,
+            shape = MaterialShapes.Cookie9Sided,
+            morphFrom = MaterialShapes.Circle,
+            animateOnEnter = true
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(group.title, style = MaterialTheme.typography.headlineSmallEmphasized)
+            Spacer(Modifier.height(2.dp))
             Text(
-                title,
-                style = MaterialTheme.typography.titleSmallEmphasized,
-                color = MaterialTheme.colorScheme.primary
+                summary,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
-            content()
         }
     }
 }

@@ -722,7 +722,7 @@ internal fun HubPostCard(
                     .takeIf { it.isNotBlank() && it != base },
                 imageModifier = { i ->
                     imageKeys.getOrNull(i)?.let { key ->
-                        Modifier.echoSharedElement(key, viewportClip = false)
+                        Modifier.echoSharedElement(key)
                     } ?: Modifier
                 },
                 onImageClick = { index, origins ->

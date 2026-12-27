@@ -242,7 +242,8 @@ fun ImageGridEditor(
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    if (gridEditMode) "长按拖动排序 · 点 × 删除" else "轻点预览 · 长按管理",
+                    if (gridEditMode) "长按拖动排序 · 点 × 删除"
+                    else "${images.size}/9 · 轻点预览 · 长按管理",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -258,21 +259,43 @@ fun ImageGridEditor(
             Row(Modifier.fillMaxWidth()) {
                 row.forEach { item ->
                     if (item == null) {
-                        // 加号位
-                        Box(
+                        // 加号位：描边卡片 + 图标 + 文案，圆角与图片格一致
+                        Column(
                             Modifier
                                 .weight(1f)
                                 .aspectRatio(1f)
                                 .padding(4.dp)
-                                .clip(MaterialTheme.shapes.medium)
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .clickable(onClick = onAdd),
-                            contentAlignment = Alignment.Center
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainer)
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
+                                    RoundedCornerShape(16.dp)
+                                )
+                                .clickable(onClick = onAdd)
+                                .padding(8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
                         ) {
-                            Icon(
-                                Icons.Filled.Add, "添加图片",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(28.dp)
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Filled.Add,
+                                        contentDescription = "添加图片",
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                if (images.isEmpty()) "添加图片" else "继续添加",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     } else {

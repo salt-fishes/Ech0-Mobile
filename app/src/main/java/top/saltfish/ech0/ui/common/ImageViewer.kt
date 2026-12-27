@@ -68,9 +68,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -171,6 +173,7 @@ fun ImageViewerHost() {
         val density = LocalDensity.current
         val widthPx = constraints.maxWidth.toFloat()
         val heightPx = constraints.maxHeight.toFloat()
+        val viewport = rememberEchoViewportPx()
         Box(
             Modifier
                 .fillMaxSize()
@@ -189,28 +192,60 @@ fun ImageViewerHost() {
                 ?: Rect(widthPx / 2f - 1f, heightPx / 2f - 1f, widthPx / 2f + 1f, heightPx / 2f + 1f)
             val aspect = shown.aspects.getOrNull(page)
                 ?: (origin.width / origin.height.coerceAtLeast(1f))
-            val target = fitViewerRect(aspect, widthPx, heightPx, with(density) { 8.dp.toPx() })
-            val rect = lerpRect(origin, target, progress.value)
-            val radius = 12.dp * (1f - progress.value)
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data(shown.urls[page])
-                    .size(feedImageSize())
-                    .crossfade(false)
-                    .build(),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }
-                    .size(
-                        width = with(density) { rect.width.toDp() },
-                        height = with(density) { rect.height.toDp() }
-                    )
-                    .clip(RoundedCornerShape(radius))
-            )
+            val padding = with(density) { 8.dp.toPx() }
+            val target = fitViewerRect(aspect, widthPx, heightPx, padding)
+            val p = progress.value.coerceIn(0f, 1f)
+            val rect = lerpRect(origin, target, p)
+            // 过渡主阶段：图片始终裁在「顶栏下沿 ~ dock 上沿」的内容视口内，圆角保持缩略图圆角；
+            // 收尾阶段才平滑放开视口裁剪并把圆角收为直角，与全屏查看器（无圆角、全屏适配）无缝衔接。
+            val release = smoothStep(0.72f, 1f, p)
+            val clipTop = lerpFloat(viewport.topPx, 0f, release)
+            val clipBottom = lerpFloat(viewport.bottomPx, heightPx, release)
+            val mediumCornerPx = with(density) {
+                (MaterialTheme.shapes.medium as? RoundedCornerShape)
+                    ?.topStart
+                    ?.toPx(androidx.compose.ui.geometry.Size(100f, 100f), this)
+                    ?: 12.dp.toPx()
+            }
+            val radius = mediumCornerPx * (1f - release)
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        clipRect(top = clipTop, bottom = clipBottom) {
+                            this@drawWithContent.drawContent()
+                        }
+                    }
+            ) {
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(shown.urls[page])
+                        .size(feedImageSize())
+                        .crossfade(false)
+                        .build(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }
+                        .size(
+                            width = with(density) { rect.width.toDp() },
+                            height = with(density) { rect.height.toDp() }
+                        )
+                        .clip(RoundedCornerShape(radius / density.density))
+                )
+            }
         }
     }
 }
+
+private fun smoothStep(edge0: Float, edge1: Float, x: Float): Float {
+    if (edge1 <= edge0) return if (x >= edge1) 1f else 0f
+    val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+private fun lerpFloat(start: Float, end: Float, fraction: Float): Float =
+    start + (end - start) * fraction
 
 private fun fitViewerRect(aspect: Float, width: Float, height: Float, padding: Float): Rect {
     val safeAspect = aspect.coerceIn(0.1f, 10f)

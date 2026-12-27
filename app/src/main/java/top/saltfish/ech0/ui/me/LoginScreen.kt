@@ -188,8 +188,10 @@ import kotlin.math.roundToInt
 fun LoginScreen(onClose: () -> Unit, onLoggedIn: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var baseUrl by remember { mutableStateOf(Ech0Store.current.baseUrl) }
+    var loginMode by remember { mutableStateOf("password") }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var token by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var probeVersion by remember { mutableStateOf<String?>(null) }
@@ -268,8 +270,43 @@ fun LoginScreen(onClose: () -> Unit, onLoggedIn: () -> Unit = {}) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Field("用户名", username, ImeAction.Next) { username = it }
-                    Field("密码", password, ImeAction.Done, secret = true) { password = it }
+                    Ech0ChoiceGroup(
+                        options = listOf("password" to "账号密码", "token" to "Access Token"),
+                        selected = loginMode,
+                        onSelect = { mode ->
+                            if (loginMode != mode) {
+                                loginMode = mode
+                                message = null
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    val reduceMotion = LocalReduceMotion.current
+                    AnimatedContent(
+                        targetState = loginMode,
+                        transitionSpec = {
+                            if (reduceMotion) {
+                                fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                            } else {
+                                fadeIn(tween(160)) togetherWith fadeOut(tween(100))
+                            }
+                        },
+                        label = "loginMode"
+                    ) { mode ->
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (mode == "token") {
+                                Field("Access Token", token, ImeAction.Done, secret = true) { token = it }
+                                Text(
+                                    "在 Ech0 Web 端个人设置中生成的长期 Token，仅保存在本机。",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Field("用户名", username, ImeAction.Next) { username = it }
+                                Field("密码", password, ImeAction.Done, secret = true) { password = it }
+                            }
+                        }
+                    }
                     message?.let {
                         Text(
                             it,
@@ -283,26 +320,66 @@ fun LoginScreen(onClose: () -> Unit, onLoggedIn: () -> Unit = {}) {
                             busy = true
                             message = null
                             scope.launch {
-                                if (baseUrl.isBlank()) {
-                                    message = "请输入实例地址"
-                                    busy = false
-                                    return@launch
-                                }
-                                if (username.isBlank() || password.isBlank()) {
-                                    message = "请输入用户名和密码"
-                                    busy = false
-                                    return@launch
-                                }
                                 try {
-                                    Ech0Store.setBaseUrl(baseUrl)
-                                    baseUrl = Ech0Store.current.baseUrl
-                                    Ech0Api.login(username.trim(), password)
-                                    runCatching {
-                                        val s = SiteStore.settings(force = true)
-                                        Ech0Store.setServerName(s.site_title.ifBlank { s.server_name })
+                                    if (baseUrl.isBlank()) {
+                                        message = "请输入实例地址"
+                                        return@launch
                                     }
-                                    onLoggedIn()
-                                    onClose()
+                                    if (loginMode == "token") {
+                                        val trimmed = token.trim()
+                                        if (trimmed.isBlank()) {
+                                            message = "请先粘贴 Access Token"
+                                            return@launch
+                                        }
+                                        val prevBase = Ech0Store.current.baseUrl
+                                        val prevToken = Ech0Store.current.accessToken
+                                        val prevExpires = Ech0Store.current.tokenExpiresAt
+                                        try {
+                                            Ech0Store.setBaseUrl(baseUrl)
+                                            baseUrl = Ech0Store.current.baseUrl
+                                            Ech0Store.setToken(
+                                                trimmed,
+                                                System.currentTimeMillis() / 1000 + 365 * 86400 * 10
+                                            )
+                                            val u = SiteStore.currentUser(force = true)
+                                            Ech0Store.setUser(u.username, u.is_admin, u.avatar.orEmpty(), u.id)
+                                            runCatching { SiteStore.hello(force = true) }
+                                            runCatching {
+                                                val s = SiteStore.settings(force = true)
+                                                Ech0Store.setServerName(
+                                                    s.site_title.ifBlank { s.server_name }
+                                                )
+                                            }
+                                            onLoggedIn()
+                                            onClose()
+                                        } catch (e: Exception) {
+                                            if (e.isCancellationLike()) return@launch
+                                            // 校验失败恢复原登录态，避免误粘贴覆盖已有有效 Token
+                                            val sameInstance = baseUrl.trim().trimEnd('/')
+                                                .equals(prevBase.trimEnd('/'), ignoreCase = true)
+                                            runCatching {
+                                                Ech0Store.setToken(
+                                                    if (sameInstance) prevToken else null,
+                                                    if (sameInstance) prevExpires else 0
+                                                )
+                                            }
+                                            message = e.userMessage()
+                                        }
+                                    } else {
+                                        if (username.isBlank() || password.isBlank()) {
+                                            message = "请输入用户名和密码"
+                                            return@launch
+                                        }
+                                        Ech0Store.setBaseUrl(baseUrl)
+                                        baseUrl = Ech0Store.current.baseUrl
+                                        Ech0Api.login(username.trim(), password)
+                                        runCatching {
+                                            val s = SiteStore.settings(force = true)
+                                            Ech0Store.setServerName(s.site_title.ifBlank { s.server_name })
+                                        }
+                                        onLoggedIn()
+                                        onClose()
+                                    }
                                 } catch (e: Exception) {
                                     if (e.isCancellationLike()) return@launch
                                     message = e.userMessage()
@@ -322,7 +399,12 @@ fun LoginScreen(onClose: () -> Unit, onLoggedIn: () -> Unit = {}) {
                             Spacer(Modifier.width(8.dp))
                         }
                         Text(
-                            if (busy) "登录中…" else "登录",
+                            when {
+                                busy && loginMode == "token" -> "验证中…"
+                                busy -> "登录中…"
+                                loginMode == "token" -> "验证并登录"
+                                else -> "登录"
+                            },
                             style = MaterialTheme.typography.labelLargeEmphasized
                         )
                     }

@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -62,6 +63,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -71,6 +73,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Public
@@ -123,6 +126,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -319,9 +324,21 @@ fun ComposerSheet(
     /** 关闭时选择不保存：迟到的上传结果直接删除服务端文件 */
     var discardUploads by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
+    val bodyScroll = rememberScrollState()
+    val tagFocus = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
         runCatching { SiteStore.tags() }.onSuccess { availableTags = it }
+    }
+
+    // 打开话题面板：自动滚动到输入框并聚焦，避免面板被键盘挡在屏幕外
+    LaunchedEffect(showTagEditor) {
+        if (showTagEditor) {
+            delay(140)
+            runCatching { tagFocus.requestFocus() }
+            delay(220)
+            runCatching { bodyScroll.animateScrollTo(bodyScroll.maxValue) }
+        }
     }
 
     suspend fun deleteServerFile(fileId: String): Result<Unit> =
@@ -926,6 +943,12 @@ fun ComposerSheet(
 
     // 展开/半屏：0 = 抽屉，1 = 全屏
     val reduceMotion = LocalReduceMotion.current
+    fun submitNewTag() {
+        val t = tagInput.trim().removePrefix("#").removeSuffix("#")
+        if (t.isNotBlank() && t !in tags && tags.size < 5) tags = tags + t
+        tagInput = ""
+        showTagEditor = false
+    }
     val expandSpec = if (reduceMotion) snap<Float>()
     else MaterialTheme.motionScheme.slowSpatialSpec<Float>()
     val settleSpec = if (reduceMotion) snap<Float>()
@@ -955,7 +978,7 @@ fun ComposerSheet(
                 }
         )
 
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.BottomCenter) {
             Surface(
                 shape = RoundedCornerShape(
                     topStart = lerp(32.dp, 0.dp, sheetFraction),
@@ -966,7 +989,6 @@ fun ComposerSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(sheetHeight)
-                    .imePadding()
             ) {
                 Column(Modifier.fillMaxSize()) {
                     // 拖拽把手（上拉全屏 / 下拉关闭）
@@ -1046,11 +1068,24 @@ fun ComposerSheet(
                             )
                         }
 
-                        Text(
-                            if (editingEcho != null) "编辑说说" else "写说说",
-                            style = MaterialTheme.typography.titleMediumEmphasized,
-                            modifier = Modifier.align(Alignment.Center)
-                        )
+                        Column(
+                            Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                if (editingEcho != null) "编辑说说" else "写说说",
+                                style = MaterialTheme.typography.titleMediumEmphasized
+                            )
+                            if (editingEcho == null && savedDraft &&
+                                (content.isNotBlank() || images.isNotEmpty())
+                            ) {
+                                Text(
+                                    "草稿已自动保存",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
 
                         SplitButtonLayout(
                             modifier = Modifier.align(Alignment.CenterEnd),
@@ -1183,7 +1218,7 @@ fun ComposerSheet(
                         Column(
                             Modifier
                                 .fillMaxSize()
-                                .verticalScroll(rememberScrollState())
+                                .verticalScroll(bodyScroll)
                                 .padding(horizontal = 16.dp)
                         ) {
                             BasicTextField(
@@ -1207,9 +1242,9 @@ fun ComposerSheet(
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 110.dp)
+                                    .heightIn(min = 84.dp)
                             )
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(10.dp))
 
                             if (editingEcho == null) {
                                 ImageGridEditor(
@@ -1285,10 +1320,11 @@ fun ComposerSheet(
                                     animationSpec = if (reduceMotion) snap()
                                     else MaterialTheme.motionScheme.defaultSpatialSpec()
                                 ),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 tags.forEach { tag ->
-                                    Ech0Chip(
+                                    TopicChip(
                                         label = "#$tag",
                                         selected = true,
                                         trailingIcon = Icons.Filled.Close,
@@ -1296,54 +1332,83 @@ fun ComposerSheet(
                                         onClick = { tags = tags - tag }
                                     )
                                 }
+                                if (!showTagEditor && tags.size < 5) {
+                                    TopicChip(
+                                        label = "添加话题",
+                                        selected = false,
+                                        leadingIcon = Icons.Filled.Add,
+                                        onClick = { showTagEditor = true }
+                                    )
+                                }
                             }
                             if (showTagEditor) {
                                 val unselected = availableTags.filter { it.name !in tags }
-                                if (unselected.isNotEmpty()) {
-                                    Text(
-                                        "选择已有话题",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    FlowRow(
-                                        Modifier.fillMaxWidth().padding(top = 2.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        unselected.take(20).forEach { tag ->
-                                            Ech0Chip(
-                                                label = "#${tag.name}",
-                                                onClick = {
-                                                    if (tags.size < 5) tags = tags + tag.name
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                                Row(
-                                    Modifier.fillMaxWidth().padding(top = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                Surface(
+                                    shape = MaterialTheme.shapes.large,
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 10.dp)
                                 ) {
-                                    OutlinedTextField(
-                                        value = tagInput,
-                                        onValueChange = { tagInput = it },
-                                        singleLine = true,
-                                        prefix = { Text("#") },
-                                        placeholder = { Text("话题名") },
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    FilledIconButton(
-                                        onClick = {
-                                            val t = tagInput.trim().removePrefix("#").removeSuffix("#")
-                                            if (t.isNotBlank() && t !in tags && tags.size < 5) {
-                                                tags = tags + t
-                                            }
-                                            tagInput = ""
-                                            showTagEditor = false
-                                        }
+                                    Column(
+                                        Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Icon(Icons.Filled.Add, contentDescription = "添加")
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                if (tags.size >= 5) "已达 5 个话题上限"
+                                                else "选择已有话题 · 最多 5 个",
+                                                style = MaterialTheme.typography.labelSmallEmphasized,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            TextButton(
+                                                onClick = { showTagEditor = false },
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                            ) { Text("收起", style = MaterialTheme.typography.labelSmall) }
+                                        }
+                                        if (unselected.isNotEmpty() && tags.size < 5) {
+                                            FlowRow(
+                                                Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                unselected.take(20).forEach { tag ->
+                                                    TopicChip(
+                                                        label = "#${tag.name}",
+                                                        selected = false,
+                                                        onClick = {
+                                                            if (tags.size < 5) tags = tags + tag.name
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            OutlinedTextField(
+                                                value = tagInput,
+                                                onValueChange = { tagInput = it },
+                                                singleLine = true,
+                                                prefix = { Text("#") },
+                                                placeholder = { Text("输入新话题") },
+                                                shape = MaterialTheme.shapes.large,
+                                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                                keyboardActions = KeyboardActions(
+                                                    onDone = { submitNewTag() }
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .focusRequester(tagFocus)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            FilledIconButton(
+                                                onClick = { submitNewTag() },
+                                                enabled = tagInput.trim().removePrefix("#")
+                                                    .removeSuffix("#").isNotBlank() && tags.size < 5
+                                            ) {
+                                                Icon(Icons.Filled.Add, contentDescription = "添加话题")
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1352,7 +1417,8 @@ fun ComposerSheet(
                             // 扩展卡状态
                             if (extension != null) {
                                 StatusRow(
-                                    text = "卡片：${extension?.type} · 点按编辑",
+                                    icon = Icons.Filled.Widgets,
+                                    text = "卡片：${extensionTypeLabel(extension?.type.orEmpty())} · 点按编辑",
                                     onClick = {
                                         extensionInitialType = null
                                         showExtensionDialog = true
@@ -1363,50 +1429,64 @@ fun ComposerSheet(
                             }
                             if (createdAtOverride != null) {
                                 StatusRow(
+                                    icon = Icons.Filled.Schedule,
                                     text = "补记时间：${formatDateTime(createdAtOverride!!)}",
                                     onClear = { createdAtOverride = null }
                                 )
+                                Spacer(Modifier.height(8.dp))
                             }
-                            Spacer(Modifier.height(70.dp))
+                            Spacer(Modifier.height(62.dp))
                         }
 
                     }
 
-                    // 底部工具条：分组 + 明确选中态（可见性 / 附加内容 / 时间 / 全屏）
+                    // 底部工具条：等宽分栏 + 明确选中态（可见性 / 附加内容 / 时间 / 展开收起）
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
                             .padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         ToolIcon(
                             if (private) Icons.Filled.Lock else Icons.Filled.Public,
                             if (private) "私密" else "公开",
-                            active = private
+                            active = private,
+                            modifier = Modifier.weight(1f)
                         ) { private = !private }
-                        ToolIcon(Icons.Filled.Widgets, "卡片", active = extension != null) {
+                        ToolIcon(
+                            Icons.Filled.Widgets, "卡片",
+                            active = extension != null,
+                            modifier = Modifier.weight(1f)
+                        ) {
                             extensionInitialType = null
                             showExtensionDialog = true
                         }
-                        ToolIcon(Icons.Filled.MyLocation, "位置", active = extension?.type == "LOCATION") {
+                        ToolIcon(
+                            Icons.Filled.MyLocation, "位置",
+                            active = extension?.type == "LOCATION",
+                            modifier = Modifier.weight(1f)
+                        ) {
                             extensionInitialType = "LOCATION"
                             showExtensionDialog = true
                         }
                         ToolIcon(
                             Icons.Filled.Tag,
                             if (tags.isNotEmpty()) "话题·${tags.size}" else "话题",
-                            active = showTagEditor || tags.isNotEmpty()
+                            active = showTagEditor || tags.isNotEmpty(),
+                            modifier = Modifier.weight(1f)
                         ) { showTagEditor = !showTagEditor }
-                        ToolIcon(Icons.Filled.Schedule, "补记", active = createdAtOverride != null) {
-                            showTimeDialog = true
-                        }
-                        Spacer(Modifier.weight(1f))
-                        if (!expanded) {
-                            ToolIcon(Icons.Filled.ExpandLess, "全屏") { expanded = true }
-                        }
+                        ToolIcon(
+                            Icons.Filled.Schedule, "补记",
+                            active = createdAtOverride != null,
+                            modifier = Modifier.weight(1f)
+                        ) { showTimeDialog = true }
+                        ToolIcon(
+                            if (expanded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
+                            if (expanded) "收起" else "全屏",
+                            modifier = Modifier.weight(1f)
+                        ) { expanded = !expanded }
                     }
                 }
             }
@@ -1573,30 +1653,51 @@ fun ComposerSheet(
     }
 }
 
+private fun extensionTypeLabel(type: String): String = when (type.uppercase()) {
+    "WEBSITE" -> "网站"
+    "VIDEO" -> "视频"
+    "MUSIC" -> "音乐"
+    "GITHUBPROJ" -> "GitHub"
+    "LOCATION" -> "位置"
+    "TWEET" -> "推文"
+    else -> type
+}
+
 @Composable
-private fun StatusRow(text: String, onClick: (() -> Unit)? = null, onClear: () -> Unit) {
+private fun TopicChip(
+    label: String,
+    onClick: () -> Unit,
+    selected: Boolean = false,
+    leadingIcon: ImageVector? = null,
+    trailingIcon: ImageVector? = null,
+    trailingContentDescription: String? = null
+) {
+    val interaction = remember { MutableInteractionSource() }
     Surface(
+        onClick = onClick,
+        interactionSource = interaction,
         shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.ech0PressScale(interaction, pressedScale = 0.94f)
     ) {
         Row(
-            Modifier
-                .let { m -> if (onClick != null) m.clickable(onClick = onClick) else m }
-                .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+            Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-            Spacer(Modifier.width(4.dp))
-            IconButton(onClick = onClear, modifier = Modifier.size(28.dp)) {
+            if (leadingIcon != null) {
+                Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
+            }
+            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            if (trailingIcon != null) {
+                Spacer(Modifier.width(5.dp))
                 Icon(
-                    Icons.Filled.Close, contentDescription = "清除",
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    trailingIcon,
+                    contentDescription = trailingContentDescription,
+                    modifier = Modifier.size(15.dp)
                 )
             }
         }
@@ -1604,7 +1705,57 @@ private fun StatusRow(text: String, onClick: (() -> Unit)? = null, onClear: () -
 }
 
 @Composable
-private fun ToolIcon(icon: ImageVector, label: String, active: Boolean = false, onClick: () -> Unit) {
+private fun StatusRow(
+    text: String,
+    icon: ImageVector? = null,
+    onClick: (() -> Unit)? = null,
+    onClear: () -> Unit
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .let { m -> if (onClick != null) m.clickable(onClick = onClick) else m }
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (icon != null) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                text,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = onClear, modifier = Modifier.size(30.dp)) {
+                Icon(
+                    Icons.Filled.Close, contentDescription = "清除",
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolIcon(
+    icon: ImageVector,
+    label: String,
+    active: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
     val reduceMotion = LocalReduceMotion.current
     val interaction = remember { MutableInteractionSource() }
     val morph by animateFloatAsState(
@@ -1628,7 +1779,7 @@ private fun ToolIcon(icon: ImageVector, label: String, active: Boolean = false, 
         morph
     )
     Column(
-        Modifier
+        modifier
             .clip(RoundedCornerShape(16.dp))
             .ech0PressScale(interaction, pressedScale = 0.9f)
             .clickable(
@@ -1636,8 +1787,7 @@ private fun ToolIcon(icon: ImageVector, label: String, active: Boolean = false, 
                 indication = LocalIndication.current,
                 onClick = onClick
             )
-            .padding(horizontal = 4.dp, vertical = 4.dp)
-            .widthIn(min = 48.dp),
+            .padding(horizontal = 4.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Surface(

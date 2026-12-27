@@ -478,6 +478,7 @@ fun ExtensionEditorDialog(
                     label = { Text("粘贴链接，自动识别") },
                     placeholder = { Text("https://…") },
                     singleLine = true,
+                    shape = MaterialTheme.shapes.large,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
@@ -486,8 +487,14 @@ fun ExtensionEditorDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Ech0ChoiceGroup(
-                    options = listOf("WEBSITE", "VIDEO", "MUSIC", "GITHUBPROJ", "LOCATION", "TWEET")
-                        .map { it to it },
+                    options = listOf(
+                        "WEBSITE" to "网站",
+                        "VIDEO" to "视频",
+                        "MUSIC" to "音乐",
+                        "GITHUBPROJ" to "GitHub",
+                        "LOCATION" to "位置",
+                        "TWEET" to "推文"
+                    ),
                     selected = type,
                     onSelect = { t ->
                         backfill(t)
@@ -496,17 +503,25 @@ fun ExtensionEditorDialog(
                     }
                 )
                 detectedHint?.let {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
                 }
                 OutlinedTextField(
                     value = f1,
                     onValueChange = { f1 = it },
                     label = { Text(labels.first) },
                     singleLine = true,
+                    shape = MaterialTheme.shapes.large,
                     modifier = Modifier.fillMaxWidth()
                 )
                 labels.second?.let {
@@ -515,6 +530,7 @@ fun ExtensionEditorDialog(
                         onValueChange = { f2 = it },
                         label = { Text(it) },
                         singleLine = true,
+                        shape = MaterialTheme.shapes.large,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -524,6 +540,7 @@ fun ExtensionEditorDialog(
                         onValueChange = { f3 = it },
                         label = { Text(it) },
                         singleLine = true,
+                        shape = MaterialTheme.shapes.large,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

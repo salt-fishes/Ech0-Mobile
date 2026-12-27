@@ -194,6 +194,9 @@ private data class HubFetch(
 private const val HubPageSize = 20
 private const val HubSourceTimeoutMs = 8_000L
 
+/** 全局记录友链已处理到的 feedRevision：只在内容真正变化后合并刷新一次 */
+private var hubHandledFeedRevision = 0
+
 private fun sameInstance(a: String, b: String): Boolean =
     a.trimEnd('/').equals(b.trimEnd('/'), ignoreCase = true)
 
@@ -223,8 +226,11 @@ fun HubScreen(nav: AppNav) {
     var error by remember { mutableStateOf<String?>(null) }
     var loadMoreError by remember { mutableStateOf<String?>(null) }
     var showMonthPanel by remember { mutableStateOf(false) }
-    // null = 全部来源；否则只看某个实例（sourceUrl）
-    var sourceFilter by remember { mutableStateOf<String?>(null) }
+    // null = 全部来源；否则只看某个实例（sourceUrl）；从详情返回时沿用上次筛选
+    var sourceFilter by remember { mutableStateOf(ScrollMemory.hubFilter) }
+    LaunchedEffect(sourceFilter) {
+        ScrollMemory.hubFilter = sourceFilter
+    }
     // 每个来源已加载到第几页、是否已到底、上次是否失败；失败页不推进，重试仍从原页开始
     var sourcePages by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var exhaustedSources by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -440,6 +446,7 @@ fun HubScreen(nav: AppNav) {
             exhaustedSources = emptySet()
             lastSavedAt = 0L
             sourceFilter = null
+            ScrollMemory.hubFilter = null
             endReached = false
             error = null
             loadMoreError = null
@@ -477,8 +484,11 @@ fun HubScreen(nav: AppNav) {
     LaunchedEffect(contentRevision) {
         // 首次组合时 merged 可能还是空的，不能以「已有内容」作为刷新条件；
         // load() 内部会用 refreshing/loadingMore 去重。
-        if (contentRevision > 0 && storeState.baseUrl.isNotBlank()) {
-            load(true, force = true)
+        // 内容变更只需静默合并一次（全局记录已处理的版本），避免每次从详情返回都
+        // 重置分页/清空列表导致滚动位置跳回前面。
+        if (contentRevision > hubHandledFeedRevision && storeState.baseUrl.isNotBlank()) {
+            hubHandledFeedRevision = contentRevision
+            if (contentRevision > 0) load(true, silent = true, force = true)
         }
     }
 
@@ -535,42 +545,85 @@ fun HubScreen(nav: AppNav) {
         1 + // 实例横条
         (if (showInstanceNotice) 1 else 0) +
         1 // 聚合时间线标题
+    // 首次组合时把要恢复的位置固定下来：随后的自动滚动不能反过来污染这几个值
+    val restoreKey = remember { ScrollMemory.hubKey }
+    val restoreIndex = remember { ScrollMemory.hubIndex }
+    val restoreOffset = remember { ScrollMemory.hubOffset }
     val listState = rememberLazyListState(
-        initialFirstVisibleItemIndex = ScrollMemory.hubIndex,
-        initialFirstVisibleItemScrollOffset = ScrollMemory.hubOffset
+        initialFirstVisibleItemIndex = restoreIndex,
+        initialFirstVisibleItemScrollOffset = restoreOffset
     )
-    fun saveHubPosition() {
+    fun hubAnchor(): Triple<String?, Int, Int> {
         val anchor = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key is String }
-        ScrollMemory.hubKey = anchor?.key as? String
-        ScrollMemory.hubIndex = anchor?.index ?: listState.firstVisibleItemIndex
-        ScrollMemory.hubOffset = anchor?.let { (-it.offset).coerceAtLeast(0) }
+        val index = anchor?.index ?: listState.firstVisibleItemIndex
+        val offset = anchor?.let { (-it.offset).coerceAtLeast(0) }
             ?: listState.firstVisibleItemScrollOffset
+        return Triple(anchor?.key as? String, index, offset)
+    }
+    fun saveHubPosition() {
+        val (key, index, offset) = hubAnchor()
+        ScrollMemory.hubKey = key
+        ScrollMemory.hubIndex = index
+        ScrollMemory.hubOffset = offset
+    }
+    /** 按当前列表结构把锚点 key 换成 item 索引；header 数量会随加载状态变化，不能只存索引 */
+    fun hubIndexForKey(key: String?): Int {
+        if (key == null) return -1
+        var index = 0
+        if (key == "hub_hero") return index
+        index++
+        if (error != null) {
+            if (key == "hub_error") return index
+            index++
+        }
+        if (key == "instances") return index
+        index++
+        if (showInstanceNotice) {
+            if (key == "instance_notice") return index
+            index++
+        }
+        if (key == "timeline_header") return index
+        index++
+        if (refreshing && merged.isEmpty()) {
+            if (key == "hub_loading") return index
+            index++
+        } else if (visibleMerged.isEmpty() && error == null) {
+            if (key == "hub_empty") return index
+            index++
+        }
+        val postIndex = visibleMerged.indexOfFirst { hubPostKey(it) == key }
+        if (postIndex >= 0) return index + postIndex
+        index += visibleMerged.size
+        if (loadingMore) {
+            if (key == "hub_more_loading") return index
+            index++
+        } else if (loadMoreError != null) {
+            if (key == "hub_more_error") return index
+            index++
+        }
+        if (endReached && visibleMerged.isNotEmpty() && key == "hub_end") return index
+        return -1
     }
     var hubScrollRestored by remember { mutableStateOf(false) }
-    LaunchedEffect(merged.size) {
+    LaunchedEffect(merged.size, hubScrollRestored) {
         // 列表可能是先空后有数据：初始 index 在空列表上会被夹成 0，
         // 数据到位后按锚点 key 补一次恢复，避免 header 数量变化导致错位。
         if (!hubScrollRestored && merged.isNotEmpty()) {
             snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > 0 }
-            val keyIndex = ScrollMemory.hubKey?.let { key ->
-                merged.indexOfFirst { hubPostKey(it) == key }
-            } ?: -1
-            val target = if (keyIndex >= 0) {
-                hubHeaderCount + keyIndex
-            } else {
-                ScrollMemory.hubIndex
-            }.coerceIn(0, (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
-            if (target > 0 || ScrollMemory.hubOffset > 0) {
-                listState.scrollToItem(target, ScrollMemory.hubOffset)
+            val keyTarget = hubIndexForKey(restoreKey)
+            val target = (if (keyTarget >= 0) keyTarget else restoreIndex)
+                .coerceIn(0, (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+            if (target > 0 || restoreOffset > 0) {
+                listState.scrollToItem(target, restoreOffset)
             }
             hubScrollRestored = true
         }
     }
-    LaunchedEffect(listState, merged.isNotEmpty()) {
-        if (merged.isEmpty()) return@LaunchedEffect
-        snapshotFlow {
-            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
-        }.collect { (index, offset) ->
+    LaunchedEffect(listState, merged.isNotEmpty(), hubScrollRestored) {
+        // 恢复完成后再记录滚动位置；之前记录会把初始空列表的 0 覆盖掉待恢复的位置
+        if (merged.isEmpty() || !hubScrollRestored) return@LaunchedEffect
+        snapshotFlow { hubAnchor() }.collect { (key, index, offset) ->
+            if (key != null) ScrollMemory.hubKey = key
             ScrollMemory.hubIndex = index
             ScrollMemory.hubOffset = offset
         }
@@ -660,7 +713,7 @@ fun HubScreen(nav: AppNav) {
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                item {
+                item(key = "hub_hero") {
                     HubHeroHeader(
                         countLabel = "$instanceCountLabel · ${merged.size} 条动态",
                         refreshing = refreshing,
@@ -670,7 +723,7 @@ fun HubScreen(nav: AppNav) {
                 }
 
                 error?.let {
-                    item { ErrorCard(message = it, onRetry = { scope.launch { load(true, force = true) } }) }
+                    item(key = "hub_error") { ErrorCard(message = it, onRetry = { scope.launch { load(true, force = true) } }) }
                 }
 
                 // 实例横条：本站 + 友链；点卡片筛选下方时间线，外链图标打开站点
@@ -926,7 +979,7 @@ fun HubScreen(nav: AppNav) {
                     )
                 }
                 if (loadingMore) {
-                    item {
+                    item(key = "hub_more_loading") {
                         Box(
                             Modifier.fillMaxWidth().padding(12.dp),
                             contentAlignment = Alignment.Center
@@ -935,7 +988,7 @@ fun HubScreen(nav: AppNav) {
                         }
                     }
                 } else if (loadMoreError != null) {
-                    item {
+                    item(key = "hub_more_error") {
                         ErrorCard(
                             message = loadMoreError!!,
                             onRetry = { scope.launch { load(false) } }
@@ -943,7 +996,7 @@ fun HubScreen(nav: AppNav) {
                     }
                 }
                 if (endReached && visibleMerged.isNotEmpty()) {
-                    item {
+                    item(key = "hub_end") {
                         Box(
                             Modifier.fillMaxWidth().padding(12.dp),
                             contentAlignment = Alignment.Center
