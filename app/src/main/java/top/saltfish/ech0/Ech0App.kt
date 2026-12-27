@@ -32,13 +32,14 @@ class Ech0App : Application(), ImageLoaderFactory {
             Ech0Store.awaitLoaded()
             PageCache.clearLegacy(this@Ech0App)
             runCatching { autoCleanCacheIfNeeded() }
-            // 每个进程同步一次服务端用户名 / 头像；不要放在 token 变化里，避免 refresh 后重复请求
-            if (Ech0Store.current.baseUrl.isNotBlank() &&
-                !Ech0Store.current.accessToken.isNullOrBlank()
-            ) {
-                runCatching { SiteStore.currentUser(force = true) }.onSuccess { u ->
-                    Ech0Store.setUser(u.username, u.is_admin, u.avatar.orEmpty())
+            // 每个进程同步一次服务端用户名 / 头像 / 用户 id 与服务端版本；不要放在 token 变化里，避免 refresh 后重复请求
+            if (Ech0Store.current.baseUrl.isNotBlank()) {
+                if (!Ech0Store.current.accessToken.isNullOrBlank()) {
+                    runCatching { SiteStore.currentUser(force = true) }.onSuccess { u ->
+                        Ech0Store.setUser(u.username, u.is_admin, u.avatar.orEmpty(), u.id)
+                    }
                 }
+                runCatching { SiteStore.hello(force = true) }
             }
             runCatching { PublishStore.cleanupOrphanDraftFiles(this@Ech0App) }
             runCatching { PendingFileDeletions.flush(this@Ech0App) }

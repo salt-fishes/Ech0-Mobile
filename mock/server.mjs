@@ -12,6 +12,32 @@ const PUBLIC_HOST = (process.env.ECH0_PUBLIC_HOST || HOST).replace(/\/$/, '');
 const now = () => Math.floor(Date.now() / 1000);
 const likedIds = new Set();
 
+// ---------- 版本模拟（默认保持旧版 5.8.2 行为） ----------
+// MOCK_SERVER_VERSION=6.0.1 模拟 v6；MOCK_ROLE=member 模拟普通成员；
+// MOCK_METING_EMPTY=1 模拟站点未配置 meting_api；MOCK_REMOTE1_VERSION/MOCK_REMOTE2_VERSION 可单独覆盖友链版本。
+const SERVER_VERSION = String(process.env.MOCK_SERVER_VERSION || '5.8.2').replace(/^v/i, '');
+const MEMBER_MODE = process.env.MOCK_ROLE === 'member';
+const METING_EMPTY = process.env.MOCK_METING_EMPTY === '1';
+const REMOTE1_VERSION = String(process.env.MOCK_REMOTE1_VERSION || SERVER_VERSION).replace(/^v/i, '');
+const REMOTE2_VERSION = String(process.env.MOCK_REMOTE2_VERSION || SERVER_VERSION).replace(/^v/i, '');
+const parseVer = (v) => {
+  const m = String(v || '').trim().match(/^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?/i);
+  return m ? [Number(m[1]), Number(m[2] || 0), Number(m[3] || 0)] : [0, 0, 0];
+};
+const verGte = (v, target) => {
+  const a = parseVer(v);
+  const b = parseVer(target);
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) return a[i] > b[i];
+  }
+  return true;
+};
+const USES_REACTIONS = verGte(SERVER_VERSION, '5.9.5');
+const MEMBER_PUBLISH = verGte(SERVER_VERSION, '6.0.0');
+const CURRENT_USER = MEMBER_MODE
+  ? { id: 'u2', username: 'member', email: null, is_admin: false, avatar: null, locale: 'zh-CN' }
+  : { id: 'u1', username: 'saltfish', email: null, is_admin: true, avatar: null, locale: 'zh-CN' };
+
 // ---------- 标签 ----------
 const tagDefs = [
   ['t1', '碎碎念'], ['t2', '建站'], ['t3', '摄影'], ['t4', '骑行'],
@@ -218,25 +244,39 @@ const postSpecs = [
   }
 ];
 
-const makeEcho = (spec, base = HOST) => ({
-  id: spec.id,
-  content: spec.content || '',
-  username: spec.username || 'saltfish',
-  echo_files: (spec.images || []).map((name, i) => ({
-    id: `${spec.id}-f${i}`,
-    echo_id: spec.id,
-    file_id: 'f-' + name,
-    sort_order: i,
-    file: fileDto(name)
-  })),
-  layout: spec.layout || 'waterfall',
-  private: !!spec.private,
-  user_id: spec.user_id || 'u1',
-  extension: spec.extension || null,
-  tags: (spec.tags || []).map((name) => tagByName[name]).filter(Boolean),
-  fav_count: spec.fav || 0,
-  created_at: now() - (spec.age || 0) * 60
-});
+const reactionList = (spec, scope = '') => {
+  const key = scope ? `${scope}:${spec.id}` : spec.id;
+  const count = (spec.fav || 0) + (likedIds.has(key) ? 1 : 0);
+  if (count <= 0 && !likedIds.has(key)) return [];
+  return [{ key: 'like', emoji: '👍', count, reacted: likedIds.has(key) }];
+};
+
+const makeEcho = (spec, base = HOST, scope = '') => {
+  const echo = {
+    id: spec.id,
+    content: spec.content || '',
+    username: spec.username || 'saltfish',
+    echo_files: (spec.images || []).map((name, i) => ({
+      id: `${spec.id}-f${i}`,
+      echo_id: spec.id,
+      file_id: 'f-' + name,
+      sort_order: i,
+      file: fileDto(name)
+    })),
+    layout: spec.layout || 'waterfall',
+    private: !!spec.private,
+    user_id: spec.user_id || 'u1',
+    extension: spec.extension || null,
+    tags: (spec.tags || []).map((name) => tagByName[name]).filter(Boolean),
+    fav_count: spec.fav || 0,
+    created_at: now() - (spec.age || 0) * 60
+  };
+  if (USES_REACTIONS) {
+    echo.reactions = reactionList(spec, scope);
+    delete echo.fav_count;
+  }
+  return echo;
+};
 
 // 文件 URL 必须指向宿主根路径（remote 前缀只用于 API）
 const posts = () => postSpecs.map((s) => makeEcho(s));
@@ -289,8 +329,8 @@ const remote2Specs = [
   }
 ];
 
-const remote1 = () => remote1Specs.map((s) => makeEcho(s));
-const remote2 = () => remote2Specs.map((s) => makeEcho(s));
+const remote1 = () => remote1Specs.map((s) => makeEcho(s, HOST, 'remote1'));
+const remote2 = () => remote2Specs.map((s) => makeEcho(s, HOST, 'remote2'));
 
 // ---------- 评论 ----------
 const commentSpecs = [
@@ -389,7 +429,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/api/hello') return json(res, ok({
-      hello: 'world', version: '5.8.2',
+      hello: 'world', version: SERVER_VERSION,
       commit: '47d8d34f00d7e4c2b0f5a0d1f9e0c1b2a3d4e5f6',
       license: 'AGPL-3.0-or-later', author: 'L1nSn0w',
       repo_url: 'https://github.com/lin-snow/Ech0'
@@ -402,7 +442,7 @@ const server = http.createServer(async (req, res) => {
       server_url: HOST,
       allow_register: false,
       footer_content: null,
-      meting_api: `${HOST}/meting/api`
+      meting_api: METING_EMPTY ? '' : `${HOST}/meting/api`
     }));
 
     if (p === '/api/init/status') return json(res, ok({ initialized: true, owner_exists: true }));
@@ -411,10 +451,11 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/auth/refresh') return json(res, ok({ access_token: 'mock-access-token', expires_in: 86400 }));
     if (p === '/api/auth/logout') return json(res, ok(null));
-    if (p === '/api/user') return json(res, ok({
-      id: 'u1', username: 'saltfish', email: null, is_admin: true, is_owner: true,
-      avatar: null, locale: 'zh-CN'
-    }));
+    if (p === '/api/user') {
+      const user = { ...CURRENT_USER };
+      if (!verGte(SERVER_VERSION, '6.0.0')) user.is_owner = CURRENT_USER.is_admin;
+      return json(res, ok(user));
+    }
 
     // meting mock：音乐卡显示本地封面、曲名与可播放音频
     if (p === '/meting/api') {
@@ -451,8 +492,43 @@ const server = http.createServer(async (req, res) => {
       const post = list.find((e) => e.id === remoteDetail[2]);
       return post ? json(res, ok(post)) : json(res, fail('说说不存在', 'NOT_FOUND'), 404);
     }
+    // 友链远端版本 / 连接信息 / 表情回应（供客户端按版本自动适配）
+    const remoteHello = p.match(/^\/remote([12])\/api\/hello$/);
+    if (remoteHello) {
+      return json(res, ok({
+        hello: 'world', version: remoteHello[1] === '1' ? REMOTE1_VERSION : REMOTE2_VERSION,
+        commit: 'remote', license: 'AGPL-3.0-or-later', author: 'L1nSn0w',
+        repo_url: 'https://github.com/lin-snow/Ech0'
+      }));
+    }
+    const remoteConnect = p.match(/^\/remote([12])\/api\/connect$/);
+    if (remoteConnect) {
+      const isOne = remoteConnect[1] === '1';
+      const specs = isOne ? remote1Specs : remote2Specs;
+      return json(res, ok({
+        server_name: isOne ? '追风小站' : '山间来信',
+        server_url: `${PUBLIC_HOST}/remote${remoteConnect[1]}`,
+        logo: null, total_echos: specs.length, today_echos: 2,
+        sys_username: isOne ? 'wind' : 'moss',
+        version: isOne ? REMOTE1_VERSION : REMOTE2_VERSION
+      }));
+    }
+    const remoteReaction = p.match(/^\/remote([12])\/api\/echo\/([^/]+)\/reactions\/([^/]+)$/);
+    if (remoteReaction && (req.method === 'PUT' || req.method === 'DELETE')) {
+      if (!USES_REACTIONS) return json(res, fail('mock: reactions not supported', 'NOT_FOUND'), 404);
+      const idx = remoteReaction[1];
+      const id = remoteReaction[2];
+      const specs = idx === '1' ? remote1Specs : remote2Specs;
+      const spec = specs.find((s) => s.id === id);
+      if (!spec) return json(res, fail('说说不存在', 'NOT_FOUND'), 404);
+      const key = `remote${idx}:${id}`;
+      if (req.method === 'PUT') likedIds.add(key);
+      else likedIds.delete(key);
+      return json(res, ok(reactionList(spec, `remote${idx}`)));
+    }
     const remoteLike = p.match(/^\/remote([12])\/api\/echo\/like\/([^/]+)$/);
     if (remoteLike && req.method === 'PUT') {
+      if (USES_REACTIONS) return json(res, fail('mock: legacy like removed', 'NOT_FOUND'), 404);
       const list = remoteLike[1] === '1' ? remote1() : remote2();
       const post = list.find((e) => e.id === remoteLike[2]);
       const key = `remote${remoteLike[1]}:${remoteLike[2]}`;
@@ -473,7 +549,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/echo/hot') {
       const limit = Number(url.searchParams.get('limit') || 8);
-      return json(res, ok([...posts()].sort((a, b) => b.fav_count - a.fav_count).slice(0, limit)));
+      const likesOf = (e) => e.fav_count ?? (e.reactions?.find((r) => r.key === 'like')?.count || 0);
+      return json(res, ok([...posts()].sort((a, b) => likesOf(b) - likesOf(a)).slice(0, limit)));
     }
     if (p === '/api/echo/onthisday') {
       const all = posts();
@@ -484,7 +561,22 @@ const server = http.createServer(async (req, res) => {
       return json(res, ok(all[Math.floor(Math.random() * all.length)]));
     }
 
+    if (p === '/api/reactions') {
+      if (!USES_REACTIONS) return json(res, fail('mock: reactions not supported', 'NOT_FOUND'), 404);
+      return json(res, ok([{ key: 'like', emoji: '👍' }]));
+    }
+    const localReaction = p.match(/^\/api\/echo\/([^/]+)\/reactions\/([^/]+)$/);
+    if (localReaction && (req.method === 'PUT' || req.method === 'DELETE')) {
+      if (!USES_REACTIONS) return json(res, fail('mock: reactions not supported', 'NOT_FOUND'), 404);
+      const id = localReaction[1];
+      const spec = postSpecs.find((s) => s.id === id);
+      if (!spec) return json(res, fail('说说不存在', 'NOT_FOUND'), 404);
+      if (req.method === 'PUT') likedIds.add(id);
+      else likedIds.delete(id);
+      return json(res, ok(reactionList(spec)));
+    }
     if (p.startsWith('/api/echo/like/') && req.method === 'PUT') {
+      if (USES_REACTIONS) return json(res, fail('mock: legacy like removed', 'NOT_FOUND'), 404);
       const id = p.split('/').pop();
       const post = posts().find((e) => e.id === id);
       if (post && !likedIds.has(id)) {
@@ -509,6 +601,7 @@ const server = http.createServer(async (req, res) => {
       });
       postSpecs.unshift({
         id, age: 0, fav: 0, content: body.content || '',
+        username: CURRENT_USER.username, user_id: CURRENT_USER.id,
         private: !!body.private, layout: body.layout || 'waterfall',
         extension: body.extension || null, tags: bodyTags.map((t) => t.name)
       });
@@ -526,7 +619,18 @@ const server = http.createServer(async (req, res) => {
       }
       return json(res, ok(null));
     }
-    if (p.startsWith('/api/echo/') && req.method === 'DELETE') return json(res, ok(null));
+    if (p.startsWith('/api/echo/') && req.method === 'DELETE') {
+      const id = p.split('/').pop();
+      const idx = postSpecs.findIndex((s) => s.id === id);
+      if (idx >= 0) {
+        if (MEMBER_PUBLISH && !CURRENT_USER.is_admin &&
+            (postSpecs[idx].user_id || 'u1') !== CURRENT_USER.id) {
+          return json(res, fail('没有权限删除这条说说', 'FORBIDDEN'), 403);
+        }
+        postSpecs.splice(idx, 1);
+      }
+      return json(res, ok(null));
+    }
 
     if (p === '/api/tags') {
       const counts = {};
@@ -540,17 +644,17 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/connect') return json(res, ok({
       server_name: '盐鱼的碎碎念', server_url: PUBLIC_HOST, logo: null,
       total_echos: postSpecs.length, today_echos: 5,
-      sys_username: 'saltfish', version: '5.8.2'
+      sys_username: CURRENT_USER.username, version: SERVER_VERSION
     }));
 
     if (p === '/api/connects/info') return json(res, ok([
       {
         server_name: '追风小站', server_url: `${PUBLIC_HOST}/remote1`, logo: null,
-        total_echos: 128, today_echos: 2, sys_username: 'wind', version: '5.8.2'
+        total_echos: 128, today_echos: 2, sys_username: 'wind', version: REMOTE1_VERSION
       },
       {
         server_name: '山间来信', server_url: `${PUBLIC_HOST}/remote2`, logo: null,
-        total_echos: 86, today_echos: 1, sys_username: 'moss', version: '5.8.1'
+        total_echos: 86, today_echos: 1, sys_username: 'moss', version: REMOTE2_VERSION
       }
     ]));
 
@@ -591,7 +695,8 @@ const server = http.createServer(async (req, res) => {
       return json(res, ok({
         id: 'f-external', name: 'external', key: 'external',
         storage_type: 'external', url: body.url || '', content_type: 'image/jpeg',
-        category: 'image', size: 0, width: 1200, height: 800, user_id: 'u1', created_at: now()
+        category: 'image', size: 0, width: 1200, height: 800,
+        user_id: CURRENT_USER.id, created_at: now()
       }));
     }
 

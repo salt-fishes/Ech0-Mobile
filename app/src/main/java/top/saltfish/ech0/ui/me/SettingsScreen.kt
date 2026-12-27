@@ -67,6 +67,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.toShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -87,6 +89,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -136,7 +139,10 @@ import top.saltfish.ech0.data.ImageBedClient
 import top.saltfish.ech0.data.ImageBedPreset
 import top.saltfish.ech0.data.withPresetDefaults
 import top.saltfish.ech0.data.SavedInstance
+import top.saltfish.ech0.data.localServerCaps
+import top.saltfish.ech0.data.roleLabel
 import top.saltfish.ech0.data.net.DiagResult
+import top.saltfish.ech0.data.net.hostOf
 import top.saltfish.ech0.data.net.NetworkDiagnostics
 import top.saltfish.ech0.data.net.RequestDiagnostics
 import top.saltfish.ech0.data.net.RequestRecord
@@ -146,11 +152,15 @@ import top.saltfish.ech0.publish.PendingFileDeletions
 import top.saltfish.ech0.publish.PublishBus
 import top.saltfish.ech0.publish.PublishStore
 import top.saltfish.ech0.ui.AppNav
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import top.saltfish.ech0.ui.common.Avatar
 import top.saltfish.ech0.ui.common.ConfirmDialog
 import top.saltfish.ech0.ui.common.ContentPadding
 import top.saltfish.ech0.ui.common.Ech0ChoiceGroup
 import top.saltfish.ech0.ui.common.Ech0ButtonGroup
+import top.saltfish.ech0.ui.common.Ech0Dialog
+import top.saltfish.ech0.ui.common.Ech0Loading
+import top.saltfish.ech0.ui.common.Ech0ShapeBadge
 import top.saltfish.ech0.ui.common.Ech0Slider
 import top.saltfish.ech0.ui.common.Ech0TopPill
 import top.saltfish.ech0.ui.common.EmptyStateCard
@@ -159,6 +169,11 @@ import top.saltfish.ech0.ui.common.M3Easing
 import top.saltfish.ech0.ui.common.OverlayTopBar
 import top.saltfish.ech0.ui.common.ProfileAvatar
 import top.saltfish.ech0.ui.common.SettingsListRow
+import top.saltfish.ech0.ui.common.ech0CardBorder
+import top.saltfish.ech0.ui.common.ech0CardColors
+import top.saltfish.ech0.ui.common.ech0InsetColor
+import top.saltfish.ech0.ui.common.ech0Enter
+import top.saltfish.ech0.ui.common.ech0PressScale
 import top.saltfish.ech0.ui.common.appBackgroundBrush
 import top.saltfish.ech0.ui.common.dockContentPadding
 import top.saltfish.ech0.ui.common.formatDateTime
@@ -172,440 +187,7 @@ import java.net.URI
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private fun hostOf(url: String): String = runCatching { URI(url).host ?: "" }.getOrDefault("")
-
-private fun schemeOf(url: String): String = runCatching { URI(url).scheme ?: "" }.getOrDefault("")
-
-private enum class SettingsGroup(val title: String, val keywords: List<String>) {
-    ACCOUNT(
-        "账号与实例",
-        listOf(
-            "账号", "实例", "地址", "服务器", "站点", "登录", "token", "版本", "连接",
-            "过期", "退出", "cookie", "多实例", "保存实例", "切换"
-        )
-    ),
-    NETWORK(
-        "网络与流量",
-        listOf(
-            "网络", "流量", "连接", "延迟", "低流量", "wifi", "Wi-Fi", "测试", "省流",
-            "慢速", "预加载", "刷新间隔", "诊断", "仅", "上传", "播放"
-        )
-    ),
-    STORAGE(
-        "缓存与存储",
-        listOf("缓存", "存储", "清理", "空间", "草稿", "图片", "临时", "磁盘", "上限", "自动清理")
-    ),
-    APPEARANCE(
-        "阅读与外观",
-        listOf(
-            "阅读", "字号", "字体", "外观", "主题", "颜色", "背景", "模糊", "取色", "深色",
-            "行距", "代码", "链接", "gif", "视频", "相对时间", "纯黑", "amoled", "对比",
-            "动画", "状态栏", "图标", "暗化"
-        )
-    ),
-    CONTENT(
-        "编辑与评论",
-        listOf(
-            "编辑", "评论", "草稿", "图片质量", "发布", "身份", "昵称", "邮箱", "压缩",
-            "布局", "私密", "标签", "并发", "重试", "确认", "exif", "排序",
-            "格式", "webp", "jpg", "png", "裁剪", "旋转"
-        )
-    ),
-    ADVANCED(
-        "高级与关于",
-        listOf(
-            "高级", "关于", "更新", "版本", "token", "重置", "自动检查", "诊断", "请求",
-            "代理", "ua", "user-agent", "导出", "导入", "清除登录", "图床", "superbed", "外链"
-        )
-    );
-
-    fun matches(query: String): Boolean =
-        query.isBlank() || title.contains(query, ignoreCase = true) ||
-            keywords.any { it.contains(query, ignoreCase = true) }
-}
-
-private sealed interface SettingsPage {
-    data object Home : SettingsPage
-    data object Search : SettingsPage
-    data class Group(val group: SettingsGroup) : SettingsPage
-}
-
-private val BackgroundPresets = listOf(
-    "default" to "默认",
-    "paper" to "纸张",
-    "mist" to "薄雾",
-    "dusk" to "暮色"
-)
-
-private val AccentPresets = listOf(
-    0xFF0B57D0L to "蓝",
-    0xFF00696DL to "青",
-    0xFF6750A4L to "紫",
-    0xFF8B5000L to "琥珀",
-    0xFF9C4146L to "红",
-    0xFF3F6212L to "绿"
-)
-
-// ---------- 我的 ----------
-
-@Composable
-fun MeScreen(nav: AppNav) {
-    val state = Ech0Store.current
-    var queueCount by remember { mutableStateOf(0) }
-    var draftCount by remember { mutableStateOf(0) }
-    LaunchedEffect(PublishBus.tick) {
-        runCatching {
-            queueCount = PublishStore.queue().count { it.state != "done" }
-            draftCount = PublishStore.drafts().size
-        }
-    }
-
-    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val scrollState = rememberScrollState()
-    val compactTopBar by remember { derivedStateOf { scrollState.value > 64 } }
-
-    Box(Modifier.fillMaxSize()) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(scrollState)
-                .padding(horizontal = ContentPadding)
-                .padding(top = statusTop + 4.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            MeHeroHeader(
-                username = state.username,
-                avatarUrl = state.avatarUrl,
-                instance = state.serverName.ifBlank { hostOf(state.baseUrl) }
-                    .ifBlank { "未配置实例" },
-                onSettings = nav.openSettings
-            )
-            val loggedIn = state.username.isNotBlank()
-
-            if (!loggedIn) {
-                // 整卡可点的登录入口（游客最该点的东西最显眼）
-                Card(
-                    onClick = nav.openLogin,
-                    shape = MaterialTheme.shapes.extraLarge,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    ListItem(
-                        headlineContent = { Text("登录 Ech0", style = MaterialTheme.typography.titleMedium) },
-                        supportingContent = {
-                            Text(
-                                if (state.baseUrl.isBlank()) "先连接实例，再登录你的账号"
-                                else "登录后可发布说说、管理草稿与队列"
-                            )
-                        },
-                        leadingContent = {
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier.size(52.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Filled.Person, contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                }
-                            }
-                        },
-                        trailingContent = {
-                            Icon(
-                                Icons.Filled.ChevronRight, contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                    )
-                }
-                if (state.baseUrl.isBlank()) {
-                    EmptyStateCard(
-                        icon = Icons.Filled.Public,
-                        title = "还没有连接实例",
-                        hint = "填入自建站点地址后即可登录",
-                        actionText = "填写实例地址",
-                        onAction = nav.openSetup
-                    )
-                }
-            }
-
-            // 菜单（M3 ListItem + 分隔线）
-            Card(shape = MaterialTheme.shapes.largeIncreased, modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    if (loggedIn) {
-                        SettingsListRow(
-                            icon = Icons.Filled.ManageAccounts,
-                            title = "账号与实例",
-                            chevron = true,
-                            onClick = nav.openAccountSettings
-                        )
-                        // M3 规范：分组内分隔线从文字起点缩进（与图标对齐）
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 56.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant
-                        )
-                    }
-                    SettingsListRow(
-                        icon = Icons.AutoMirrored.Filled.Notes,
-                        title = "草稿箱",
-                        valueText = if (draftCount > 0) "$draftCount 篇" else null,
-                        chevron = true,
-                        onClick = nav.openDrafts
-                    )
-                    // M3 规范：分组内分隔线从文字起点缩进（与图标对齐）
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 56.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant
-                    )
-                    SettingsListRow(
-                        icon = Icons.Filled.Schedule,
-                        title = "发布队列",
-                        valueText = if (queueCount > 0) "待发 $queueCount 条" else "无待发",
-                        chevron = true,
-                        onClick = nav.openQueue
-                    )
-                    // M3 规范：分组内分隔线从文字起点缩进（与图标对齐）
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 56.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant
-                    )
-                    SettingsListRow(
-                        icon = Icons.Filled.Settings,
-                        title = "设置",
-                        chevron = true,
-                        onClick = nav.openSettings
-                    )
-                    // M3 规范：分组内分隔线从文字起点缩进（与图标对齐）
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 56.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant
-                    )
-                    SettingsListRow(
-                        icon = Icons.Filled.Info,
-                        title = "关于",
-                        chevron = true,
-                        onClick = nav.openAbout
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(dockContentPadding()))
-        }
-        AnimatedVisibility(
-            visible = compactTopBar,
-            enter = if (LocalReduceMotion.current) fadeIn(tween(0)) else fadeIn(tween(180)),
-            exit = fadeOut(tween(if (LocalReduceMotion.current) 0 else 120)),
-            modifier = Modifier.align(Alignment.TopCenter)
-        ) {
-            MeCompactTopBar(
-                username = state.username,
-                avatarUrl = state.avatarUrl,
-                onSettings = nav.openSettings
-            )
-        }
-    }
-}
-
-@Composable
-private fun MeHeroHeader(
-    username: String,
-    avatarUrl: String,
-    instance: String,
-    onSettings: () -> Unit
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        ProfileAvatar(name = username.ifBlank { "访客" }, avatarUrl = avatarUrl, size = 44.dp)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text("我的", style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(2.dp))
-            Text(
-                if (username.isBlank()) "未登录 · $instance" else "@$username · $instance",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        IconButton(onClick = onSettings) {
-            Icon(Icons.Filled.Settings, contentDescription = "设置")
-        }
-    }
-}
-
-@Composable
-private fun MeCompactTopBar(
-    username: String,
-    avatarUrl: String,
-    onSettings: () -> Unit
-) {
-    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    Box(Modifier.fillMaxWidth().height(statusTop + 72.dp)) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = ContentPadding,
-                    end = 8.dp,
-                    top = statusTop + 2.dp,
-                    bottom = 4.dp
-                ),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Ech0TopPill(color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.9f)) {
-                Row(
-                    Modifier.padding(start = 6.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ProfileAvatar(
-                        name = username.ifBlank { "访客" },
-                        avatarUrl = avatarUrl,
-                        size = 24.dp
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("我的", style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            Ech0TopPill(color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f)) {
-                IconButton(onClick = onSettings) {
-                    Icon(Icons.Filled.Settings, contentDescription = "设置")
-                }
-            }
-        }
-    }
-}
-
-// ---------- 登录 ----------
-@Composable
-fun LoginScreen(onClose: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    var baseUrl by remember { mutableStateOf(Ech0Store.current.baseUrl) }
-    var username by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
-
-    Column(Modifier.fillMaxSize()) {
-        OverlayTopBar("登录", onClose)
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(ContentPadding),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Column(
-                Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(72.dp)
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Filled.Person,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(34.dp)
-                        )
-                    }
-                }
-                Text("登录 Ech0", style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    "连接你的实例，发布和管理说说",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Card(shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    Modifier.fillMaxWidth().padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Field("实例地址（如 https://echo.example.com）", baseUrl) { baseUrl = it }
-                    Field("用户名", username, ImeAction.Next) { username = it }
-                    Field("密码", password, ImeAction.Done, secret = true) { password = it }
-                    message?.let {
-                        Text(
-                            it,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                    Button(
-                        onClick = {
-                            if (busy) return@Button
-                            busy = true
-                            message = null
-                            scope.launch {
-                                try {
-                                    Ech0Store.setBaseUrl(baseUrl)
-                                    baseUrl = Ech0Store.current.baseUrl
-                                    Ech0Api.login(username.trim(), password)
-                                    runCatching {
-                                        val s = SiteStore.settings(force = true)
-                                        Ech0Store.setServerName(s.site_title.ifBlank { s.server_name })
-                                    }
-                                    onClose()
-                                } catch (e: Exception) {
-                                    if (e.isCancellationLike()) return@launch
-                                    message = e.userMessage()
-                                } finally {
-                                    busy = false
-                                }
-                            }
-                        },
-                        enabled = !busy,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (busy) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Spacer(Modifier.width(8.dp))
-                        }
-                        Text(if (busy) "登录中…" else "登录")
-                    }
-                }
-            }
-            Spacer(Modifier.size(200.dp))
-        }
-    }
-}
-
-@Composable
-private fun Field(
-    label: String,
-    value: String,
-    imeAction: ImeAction = ImeAction.Next,
-    secret: Boolean = false,
-    onChange: (String) -> Unit
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label) },
-        singleLine = true,
-        shape = MaterialTheme.shapes.large,
-        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = imeAction),
-        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-        modifier = Modifier.fillMaxWidth()
-    )
-}
+internal fun schemeOf(url: String): String = runCatching { URI(url).scheme ?: "" }.getOrDefault("")
 
 // ---------- 设置 ----------
 
@@ -788,6 +370,9 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                 probeSiteName = site?.site_title?.takeIf { it.isNotBlank() }
                     ?: site?.server_name?.takeIf { it.isNotBlank() }
                 netOk = true
+                if (target.trimEnd('/') == Ech0Store.current.baseUrl.trimEnd('/') && hello.version.isNotBlank()) {
+                    Ech0Store.setServerVersion(hello.version)
+                }
                 netStatus = buildString {
                     append("连接正常 · ${latency} ms · Ech0 ${hello.version}")
                     probeSiteName?.let { append(" · $it") }
@@ -823,7 +408,11 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
             } else {
                 "实例地址已保存"
             }
-            runCatching { Ech0Api.probeHello(target) }.onSuccess { version = it.version }
+            val hello = runCatching { Ech0Api.probeHello(target) }.getOrNull()
+            if (hello != null) {
+                version = hello.version
+                if (hello.version.isNotBlank()) Ech0Store.setServerVersion(hello.version)
+            }
             runCatching { Ech0Api.probeSettings(target) }.onSuccess { site ->
                 val name = site.site_title.ifBlank { site.server_name }
                 if (name.isNotBlank()) Ech0Store.setServerName(name)
@@ -1110,13 +699,13 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
             if (page is SettingsPage.Home) {
                 Text(
                     "设置分类",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelLargeEmphasized,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(start = 4.dp, top = 4.dp)
                 )
                 SettingsGroup.entries
                     .filter { it != SettingsGroup.ACCOUNT }
-                    .forEach { group ->
+                    .forEachIndexed { index, group ->
                     val icon = when (group) {
                         SettingsGroup.ACCOUNT -> Icons.Filled.Person
                         SettingsGroup.NETWORK -> Icons.Filled.Wifi
@@ -1125,33 +714,34 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                         SettingsGroup.CONTENT -> Icons.Filled.EditNote
                         SettingsGroup.ADVANCED -> Icons.Filled.Settings
                     }
+                    val cardInteraction = remember(group) { MutableInteractionSource() }
                     Card(
                         onClick = {
                             selectedGroup = group
                             settingsQuery = ""
                             searchMode = false
                         },
+                        interactionSource = cardInteraction,
                         shape = MaterialTheme.shapes.largeIncreased,
-                        modifier = Modifier.fillMaxWidth()
+                        colors = ech0CardColors(),
+                        border = ech0CardBorder(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .ech0Enter(index = index + 1, key = "settings_group_${group.name}")
+                            .ech0PressScale(cardInteraction, pressedScale = 0.98f)
                     ) {
                         Row(
                             Modifier.fillMaxWidth().padding(16.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        icon,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
+                            Ech0ShapeBadge(
+                                icon = icon,
+                                size = 44.dp,
+                                iconSize = 22.dp,
+                                shape = MaterialShapes.Cookie4Sided,
+                                morphFrom = MaterialShapes.Circle,
+                                animateOnEnter = true
+                            )
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
@@ -1225,7 +815,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                                     style = MaterialTheme.typography.titleSmall
                                 )
                                 Text(
-                                    if (live.isAdmin) "管理员" else "普通用户",
+                                    roleLabel(live),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1241,7 +831,11 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                         "当前账号",
                         when {
                             live.username.isNotBlank() ->
-                                live.username + if (live.isAdmin) " · 管理员" else ""
+                                live.username + when {
+                                    live.isAdmin -> " · 管理员"
+                                    localServerCaps().memberPublish -> " · 成员"
+                                    else -> ""
+                                }
                             live.accessToken != null -> "已登录，账号信息待刷新"
                             else -> "未登录"
                         }
@@ -1363,11 +957,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                         Spacer(Modifier.width(8.dp))
                         FilledTonalButton(onClick = { checkNetwork() }, enabled = !netChecking) {
                             if (netChecking) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
+                                Ech0Loading(size = 20.dp, contained = true)
                                 Spacer(Modifier.width(6.dp))
                             }
                             Text(if (netStatus == null) "开始测试" else "重新测试")
@@ -1450,10 +1040,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                         enabled = !netDiagRunning
                     ) {
                         if (netDiagRunning) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp
-                            )
+                            Ech0Loading(size = 20.dp, contained = true)
                             Spacer(Modifier.width(6.dp))
                         }
                         Text("网络诊断")
@@ -2254,8 +1841,9 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                             Ech0Store.setToken(tokenInput.trim(), System.currentTimeMillis() / 1000 + 365 * 86400 * 10)
                             runCatching {
                                 val u = SiteStore.currentUser(force = true)
-                                Ech0Store.setUser(u.username, u.is_admin, u.avatar.orEmpty())
-                                message = "Token 有效 · ${u.username}${if (u.is_admin) "（管理员）" else ""}"
+                                Ech0Store.setUser(u.username, u.is_admin, u.avatar.orEmpty(), u.id)
+                                runCatching { SiteStore.hello(force = true) }
+                                message = "Token 有效 · ${u.username}（${roleLabel(Ech0Store.current, u.is_admin)}）"
                             }.rethrowCancellationLike().onFailure { message = it.userMessage() }
                         }
                     },
@@ -2380,10 +1968,7 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
                     enabled = !updateChecking
                 ) {
                     if (updateChecking) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
-                        )
+                        Ech0Loading(size = 20.dp, contained = true)
                         Spacer(Modifier.width(6.dp))
                     }
                     Text("立即检查更新")
@@ -2446,200 +2031,178 @@ fun SettingsScreen(onClose: () -> Unit, initialAccount: Boolean = false) {
         val oldLabel = hostOf(Ech0Store.current.baseUrl)
             .ifBlank { Ech0Store.current.baseUrl.ifBlank { "当前实例" } }
         val newLabel = hostOf(target).ifBlank { target }
-        AlertDialog(
-            onDismissRequest = { pendingBaseUrl = null },
-            title = { Text("切换实例？") },
-            text = {
-                Text(
-                    "即将从 $oldLabel 切换到 $newLabel。\n\n" +
-                        "当前登录状态、Cookie 和页面缓存会被清除；" +
-                        "草稿和发布队列会保留，但需要切回旧实例才能发布。"
-                )
+        Ech0Dialog(
+            title = "切换实例？",
+            icon = Icons.Filled.Storage,
+            text = "即将从 $oldLabel 切换到 $newLabel。\n\n" +
+                "当前登录状态、Cookie 和页面缓存会被清除；" +
+                "草稿和发布队列会保留，但需要切回旧实例才能发布。",
+            confirmText = "切换",
+            onConfirm = {
+                pendingBaseUrl = null
+                baseUrl = target
+                saveBaseUrl(target)
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingBaseUrl = null
-                    baseUrl = target
-                    saveBaseUrl(target)
-                }) { Text("切换") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingBaseUrl = null }) { Text("取消") }
-            }
+            dismissText = "取消",
+            onDismiss = { pendingBaseUrl = null },
+            onDismissRequest = { pendingBaseUrl = null }
         )
     }
 
     if (showNetDiagnostics) {
-        AlertDialog(
+        Ech0Dialog(
+            title = "网络诊断",
+            icon = Icons.Filled.Wifi,
             onDismissRequest = {
                 if (!netDiagRunning) showNetDiagnostics = false
             },
-            title = { Text("网络诊断") },
-            text = {
-                Column(
-                    Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (netDiagRunning) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            LoadingIndicator(modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("正在诊断…")
-                        }
-                    }
-                    netDiagResults.forEach { result ->
-                        Column {
-                            Text(
-                                result.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (result.ok) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.error
-                            )
-                            Text(
-                                result.detail,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    if (netDiagResults.isEmpty() && !netDiagRunning) {
-                        Text("暂无结果", style = MaterialTheme.typography.bodySmall)
+            confirmText = "重新诊断",
+            confirmEnabled = !netDiagRunning,
+            onConfirm = { runNetworkDiagnostics() },
+            dismissText = "关闭",
+            onDismiss = { showNetDiagnostics = false }
+        ) {
+            Column(
+                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (netDiagRunning) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Ech0Loading(size = 20.dp, contained = true)
+                        Spacer(Modifier.width(8.dp))
+                        Text("正在诊断…")
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { runNetworkDiagnostics() }, enabled = !netDiagRunning) {
-                    Text("重新诊断")
+                netDiagResults.forEach { result ->
+                    Column {
+                        Text(
+                            result.label,
+                            style = MaterialTheme.typography.labelMediumEmphasized,
+                            color = if (result.ok) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.error
+                        )
+                        Text(
+                            result.detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showNetDiagnostics = false },
-                    enabled = !netDiagRunning
-                ) { Text("关闭") }
+                if (netDiagResults.isEmpty() && !netDiagRunning) {
+                    Text("暂无结果", style = MaterialTheme.typography.bodySmall)
+                }
             }
-        )
+        }
     }
 
     if (showRequestDiagnostics) {
-        AlertDialog(
+        Ech0Dialog(
+            title = "请求诊断",
+            icon = Icons.Filled.Info,
             onDismissRequest = { showRequestDiagnostics = false },
-            title = { Text("请求诊断") },
-            text = {
-                Column(
-                    Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        "最近 ${requestRecords.size} 条请求 · 约 ${formatBytes(requestRecords.sumOf { it.bytes.toLong() })}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (requestRecords.isEmpty()) {
-                        Text("还没有请求记录", style = MaterialTheme.typography.bodySmall)
-                    }
-                    requestRecords.forEach { record ->
-                        Column {
-                            Text(
-                                "${record.method} ${record.host}${record.path}",
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                            Text(
-                                buildString {
-                                    append(if (record.status == 0) "失败" else "HTTP ${record.status}")
-                                    append(" · ${record.durationMs} ms")
-                                    if (record.status == 0 && !record.error.isNullOrBlank()) {
-                                        append(" · ${record.error}")
-                                    }
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (record.status in 200..299)
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                else MaterialTheme.colorScheme.error
-                            )
-                        }
+            confirmText = "清空",
+            onConfirm = {
+                RequestDiagnostics.clear()
+                requestRecords = emptyList()
+            },
+            dismissText = "关闭",
+            onDismiss = { showRequestDiagnostics = false }
+        ) {
+            Column(
+                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    "最近 ${requestRecords.size} 条请求 · 约 ${formatBytes(requestRecords.sumOf { it.bytes.toLong() })}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (requestRecords.isEmpty()) {
+                    Text("还没有请求记录", style = MaterialTheme.typography.bodySmall)
+                }
+                requestRecords.forEach { record ->
+                    Column {
+                        Text(
+                            "${record.method} ${record.host}${record.path}",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        Text(
+                            buildString {
+                                append(if (record.status == 0) "失败" else "HTTP ${record.status}")
+                                append(" · ${record.durationMs} ms")
+                                if (record.status == 0 && !record.error.isNullOrBlank()) {
+                                    append(" · ${record.error}")
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (record.status in 200..299)
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            else MaterialTheme.colorScheme.error
+                        )
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    RequestDiagnostics.clear()
-                    requestRecords = emptyList()
-                }) { Text("清空") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRequestDiagnostics = false }) { Text("关闭") }
             }
-        )
+        }
     }
 
     updateRelease?.let { release ->
-        AlertDialog(
+        Ech0Dialog(
+            title = "发现新版本 ${release.versionName}",
+            icon = Icons.Filled.Refresh,
+            text = release.notes.take(600).ifBlank {
+                "当前版本 ${BuildConfig.VERSION_NAME}，可前往 GitHub 查看新版本。"
+            },
             onDismissRequest = { updateRelease = null },
-            title = { Text("发现新版本 ${release.versionName}") },
-            text = {
-                Text(
-                    release.notes.take(600).ifBlank {
-                        "当前版本 ${BuildConfig.VERSION_NAME}，可前往 GitHub 查看新版本。"
-                    }
-                )
+            confirmText = "查看",
+            onConfirm = {
+                if (release.htmlUrl.isNotBlank()) uriHandler.openUri(release.htmlUrl)
+                updateRelease = null
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (release.htmlUrl.isNotBlank()) uriHandler.openUri(release.htmlUrl)
-                    updateRelease = null
-                }) { Text("查看") }
-            },
-            dismissButton = {
-                TextButton(onClick = { updateRelease = null }) { Text("稍后") }
-            }
+            dismissText = "稍后",
+            onDismiss = { updateRelease = null }
         )
     }
 
     if (showResetConfirm) {
-        AlertDialog(
+        Ech0Dialog(
+            title = "重置所有设置？",
+            icon = Icons.Filled.Refresh,
+            destructive = true,
+            text = "外观、阅读、网络、编辑和评论设置会恢复默认；登录状态、草稿、队列和缓存会保留。",
             onDismissRequest = { showResetConfirm = false },
-            title = { Text("重置所有设置？") },
-            text = {
-                Text("外观、阅读、网络、编辑和评论设置会恢复默认；登录状态、草稿、队列和缓存会保留。")
+            confirmText = "重置",
+            onConfirm = {
+                showResetConfirm = false
+                scope.launch {
+                    Ech0Store.resetSettings()
+                    message = "设置已重置"
+                    instancesRevision++
+                    settingsRevision++
+                }
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    showResetConfirm = false
-                    scope.launch {
-                        Ech0Store.resetSettings()
-                        message = "设置已重置"
-                        instancesRevision++
-                        settingsRevision++
-                    }
-                }) { Text("重置") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetConfirm = false }) { Text("取消") }
-            }
+            dismissText = "取消",
+            onDismiss = { showResetConfirm = false }
         )
     }
 
     if (showLogoutConfirm) {
-        AlertDialog(
+        Ech0Dialog(
+            title = if (state.accessToken != null) "退出登录？" else "清除登录状态？",
+            icon = Icons.Filled.Logout,
+            destructive = true,
+            text = "会清除 Token、Cookie、点赞状态和当前实例的页面缓存；草稿与发布队列保留。",
             onDismissRequest = { showLogoutConfirm = false },
-            title = { Text(if (state.accessToken != null) "退出登录？" else "清除登录状态？") },
-            text = {
-                Text("会清除 Token、Cookie、点赞状态和当前实例的页面缓存；草稿与发布队列保留。")
+            confirmText = "确认",
+            onConfirm = {
+                showLogoutConfirm = false
+                scope.launch {
+                    runCatching { Ech0Api.logout() }
+                    message = "已退出登录"
+                    instancesRevision++
+                }
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    showLogoutConfirm = false
-                    scope.launch {
-                        runCatching { Ech0Api.logout() }
-                        message = "已退出登录"
-                        instancesRevision++
-                    }
-                }) { Text("确认") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showLogoutConfirm = false }) { Text("取消") }
-            }
+            dismissText = "取消",
+            onDismiss = { showLogoutConfirm = false }
         )
     }
 }
@@ -2694,7 +2257,7 @@ private fun SettingSwitchRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium)
+            Text(title, style = MaterialTheme.typography.bodyMediumEmphasized)
             subtitle?.let {
                 Text(
                     it,
@@ -2929,7 +2492,7 @@ private fun ImageBedSection(
                 enabled = !testing
             ) {
                 if (testing) {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Ech0Loading(size = 20.dp, contained = true)
                     Spacer(Modifier.width(6.dp))
                 }
                 Text("测试图床")
@@ -2997,7 +2560,9 @@ private fun ImageBedSection(
             color = MaterialTheme.colorScheme.primary
         )
         Text(
-            "Token 用 Android Keystore 加密后只保存在本机。启用后，编辑器和离线发布队列里的图片都会先传到图床，再通过 /api/files/external 登记外链（需要管理员账号）；删除说说只解除实例登记，不会删除图床上的原图。测试图床会在图床留下一张 1×1 测试图。",
+            "Token 用 Android Keystore 加密后只保存在本机。启用后，编辑器和离线发布队列里的图片都会先传到图床，再通过 /api/files/external 登记外链（${
+                if (localServerCaps().memberPublish) "需要登录账号" else "需要管理员账号"
+            }）；删除说说只解除实例登记，不会删除图床上的原图。测试图床会在图床留下一张 1×1 测试图。",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -3047,7 +2612,12 @@ private fun SettingsGroupHeader(title: String) {
 
 @Composable
 private fun SettingSection(title: String, content: @Composable () -> Unit) {
-    Card(shape = MaterialTheme.shapes.largeIncreased) {
+    Card(
+        modifier = Modifier.fillMaxWidth().ech0Enter(key = "setting_section_$title"),
+        shape = MaterialTheme.shapes.largeIncreased,
+        colors = ech0CardColors(),
+        border = ech0CardBorder()
+    ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 title,
@@ -3056,411 +2626,5 @@ private fun SettingSection(title: String, content: @Composable () -> Unit) {
             )
             content()
         }
-    }
-}
-
-// ---------- 草稿箱 ----------
-
-@Composable
-fun DraftsScreen(
-    onClose: () -> Unit,
-    onEdit: (top.saltfish.ech0.publish.DraftPayload) -> Unit
-) {
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val drafts = remember { mutableStateListOf<top.saltfish.ech0.publish.DraftPayload>() }
-    var pendingDelete by remember { mutableStateOf<top.saltfish.ech0.publish.DraftPayload?>(null) }
-    LaunchedEffect(Unit) { runCatching { PendingFileDeletions.flush(context) } }
-    LaunchedEffect(PublishBus.tick) {
-        val latest = PublishStore.drafts()
-        drafts.clear()
-        drafts.addAll(latest)
-    }
-
-    Column(Modifier.fillMaxSize()) {
-        OverlayTopBar("草稿箱", onClose)
-        if (drafts.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-                EmptyStateCard(
-                    icon = Icons.AutoMirrored.Filled.Notes,
-                    title = "暂无草稿",
-                    hint = "在编辑器里保存的草稿会出现在这里"
-                )
-            }
-            return
-        }
-        LazyColumn(
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            items(drafts, key = { it.id }) { draft ->
-                Box(Modifier.animateItem()) {
-                Card(shape = MaterialTheme.shapes.largeIncreased) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                draft.content.ifBlank { "（无文字 · ${draft.images.size} 张图）" },
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 2
-                            )
-                            Text(
-                                "${formatDateTime(draft.updatedAt)} · ${draft.images.size} 图${if (draft.private) " · 私密" else ""}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Ech0ButtonGroup {
-                            clickableItem(
-                                onClick = { onEdit(draft) },
-                                label = "编辑"
-                            )
-                            clickableItem(
-                                onClick = { pendingDelete = draft },
-                                label = "删除"
-                            )
-                        }
-                    }
-                }
-                }
-            }
-        }
-    }
-
-    pendingDelete?.let { draft ->
-        AlertDialog(
-            onDismissRequest = { pendingDelete = null },
-            title = { Text("删除草稿？") },
-            text = { Text("删除后无法恢复。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingDelete = null
-                    drafts.remove(draft)
-                    scope.launch { PublishStore.discardDraft(context, draft) }
-                }) { Text("删除") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) { Text("取消") }
-            }
-        )
-    }
-}
-
-// ---------- 发布队列 ----------
-
-@Composable
-fun QueueScreen(onClose: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val queue = remember { mutableStateListOf<top.saltfish.ech0.publish.QueueItem>() }
-
-    suspend fun refreshQueue() {
-        val latest = PublishStore.queue()
-        if (latest != queue.toList()) {
-            queue.clear()
-            queue.addAll(latest)
-        }
-    }
-
-    LaunchedEffect(PublishBus.tick) { refreshQueue() }
-    // 队列状态由 Worker 在后台更新：页面打开时轻量轮询，避免一直停在「发送中」
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1500)
-            refreshQueue()
-        }
-    }
-
-    Column(Modifier.fillMaxSize()) {
-        OverlayTopBar("发布队列", onClose)
-        if (queue.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-                EmptyStateCard(
-                    icon = Icons.Filled.Schedule,
-                    title = "队列为空",
-                    hint = "发布中的说说会在这里显示进度"
-                )
-            }
-            return
-        }
-        LazyColumn(
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            items(queue, key = { it.payload.id }) { item ->
-                Box(Modifier.animateItem()) {
-                Card(shape = MaterialTheme.shapes.largeIncreased) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            val (stateColor, container) = when (item.state) {
-                                "running" -> MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.primaryContainer
-                                "failed" -> MaterialTheme.colorScheme.error to MaterialTheme.colorScheme.errorContainer
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant to MaterialTheme.colorScheme.surfaceContainerHighest
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = container
-                            ) {
-                                Text(
-                                    when (item.state) {
-                                        "running" -> "发送中"
-                                        "failed" -> "失败"
-                                        else -> "待发送"
-                                    } + if (item.attempts > 0) " · 重试${item.attempts}次" else "",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = stateColor,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                            Spacer(Modifier.weight(1f))
-                            Text(
-                                formatDateTime(item.enqueuedAt),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(Modifier.size(6.dp))
-                        Text(
-                            item.payload.content.ifBlank { "（无文字 · ${item.payload.images.size} 图）" },
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 2
-                        )
-                        item.lastError?.let {
-                            Text(
-                                it,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error,
-                                maxLines = 1
-                            )
-                        }
-                        Spacer(Modifier.size(8.dp))
-                        Ech0ButtonGroup {
-                            clickableItem(
-                                onClick = {
-                                    scope.launch {
-                                        PublishStore.updateItem(
-                                            item.copy(state = "pending", attempts = 0, lastError = null)
-                                        )
-                                        refreshQueue()
-                                        PublishScheduler.kick(context)
-                                    }
-                                },
-                                label = "立即重试",
-                                enabled = item.state != "running"
-                            )
-                            clickableItem(
-                                onClick = {
-                                    scope.launch {
-                                        PublishStore.discardQueueItem(context, item)
-                                        refreshQueue()
-                                    }
-                                },
-                                label = "删除",
-                                enabled = item.state != "running"
-                            )
-                        }
-                    }
-                }
-                }
-            }
-        }
-    }
-}
-
-// ---------- 关于 ----------
-
-@Composable
-fun AboutScreen(onClose: () -> Unit) {
-    var hello by remember { mutableStateOf<top.saltfish.ech0.data.Hello?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var showTech by remember { mutableStateOf(false) }
-    var showChangelog by remember { mutableStateOf(false) }
-    var checkingUpdate by remember { mutableStateOf(false) }
-    var updateText by remember { mutableStateOf<String?>(null) }
-    var releaseToShow by remember { mutableStateOf<AppRelease?>(null) }
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) {
-        runCatching { hello = SiteStore.hello() }
-            .rethrowCancellationLike()
-            .onFailure { error = it.userMessage() }
-    }
-    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
-
-    Column(Modifier.fillMaxSize()) {
-        OverlayTopBar("关于", onClose)
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = ContentPadding),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // 应用标识
-            Card(shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    Modifier.fillMaxWidth().padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    androidx.compose.foundation.Image(
-                        painter = androidx.compose.ui.res.painterResource(top.saltfish.ech0.R.drawable.ic_tree_logo),
-                        contentDescription = null,
-                        modifier = Modifier.size(72.dp)
-                    )
-                    Text("Ech0 Mobile", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        "v${BuildConfig.VERSION_NAME} · Material 3 Expressive",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        "自托管说说平台的全功能 Android 客户端",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            // 实例信息
-            Card(shape = MaterialTheme.shapes.largeIncreased, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "实例信息",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    val h = hello
-                    if (h != null) {
-                        AboutLine("实例", Ech0Api.base())
-                        AboutLine("版本", "Ech0 ${h.version} (${h.commit.take(7)})")
-                        AboutLine("作者", h.author)
-                        AboutLine("许可", h.license)
-                    } else {
-                        Text(
-                            error ?: "连接实例中…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            // 开源与链接
-            Card(shape = MaterialTheme.shapes.largeIncreased, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().padding(0.dp)) {
-                    val repo = "https://github.com/$DefaultGitHubRepo"
-                    SettingsListRow(
-                        icon = Icons.Filled.Refresh,
-                        title = "检查更新",
-                        valueText = if (checkingUpdate) "检查中…" else "当前 v${BuildConfig.VERSION_NAME}",
-                        chevron = true,
-                        onClick = {
-                            if (!checkingUpdate) {
-                                checkingUpdate = true
-                                updateText = null
-                                scope.launch {
-                                    UpdateChecker.check(DefaultGitHubRepo).fold(
-                                        onSuccess = { release ->
-                                            if (release != null) {
-                                                releaseToShow = release
-                                            } else {
-                                                updateText = "已是最新版本 v${BuildConfig.VERSION_NAME}"
-                                            }
-                                        },
-                                        onFailure = { updateText = it.userMessage() }
-                                    )
-                                    checkingUpdate = false
-                                }
-                            }
-                        }
-                    )
-                    top.saltfish.ech0.ui.common.SettingsListRow(
-                        icon = Icons.Filled.Public,
-                        title = "Ech0 Mobile 项目",
-                        valueText = "GitHub",
-                        chevron = true,
-                        onClick = { runCatching { uriHandler.openUri(repo) } }
-                    )
-                    top.saltfish.ech0.ui.common.SettingsListRow(
-                        icon = Icons.Filled.AdminPanelSettings,
-                        title = "开源许可",
-                        valueText = "AGPL-3.0",
-                        chevron = true,
-                        onClick = { runCatching { uriHandler.openUri("https://www.gnu.org/licenses/agpl-3.0.html") } }
-                    )
-                    top.saltfish.ech0.ui.common.SettingsListRow(
-                        icon = Icons.Filled.Info,
-                        title = "更新记录",
-                        valueText = "GitHub Release",
-                        chevron = true,
-                        onClick = { showChangelog = true }
-                    )
-                    updateText?.let {
-                        Text(
-                            it,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                        )
-                    }
-                }
-            }
-
-            // 技术栈：默认收起，避免 About 首屏全是开发者信息
-            Card(shape = MaterialTheme.shapes.largeIncreased, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth()) {
-                    SettingsListRow(
-                        icon = Icons.Filled.Settings,
-                        title = "技术栈与构建信息",
-                        valueText = if (showTech) "收起" else "Jetpack Compose · OkHttp",
-                        chevron = !showTech,
-                        onClick = { showTech = !showTech }
-                    )
-                    if (showTech) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            AboutLine("UI", "Jetpack Compose · Material 3 Expressive")
-                            AboutLine("网络", "OkHttp · Coil")
-                            AboutLine("存储", "DataStore · 磁盘缓存")
-                            AboutLine("后台", "WorkManager 发布队列")
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.size(40.dp))
-        }
-    }
-
-    if (showChangelog) {
-        AppChangelogDialog { showChangelog = false }
-    }
-    releaseToShow?.let { release ->
-        AppReleaseSheet(
-            release = release,
-            currentVersion = BuildConfig.VERSION_NAME,
-            onDismiss = { releaseToShow = null }
-        )
-    }
-}
-
-@Composable
-private fun AboutLine(label: String, value: String) {
-    Row(Modifier.fillMaxWidth()) {
-        Text(
-            label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(56.dp)
-        )
-        Text(
-            value,
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.weight(1f)
-        )
     }
 }

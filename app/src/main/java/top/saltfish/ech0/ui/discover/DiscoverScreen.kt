@@ -3,15 +3,20 @@
 package top.saltfish.ech0.ui.discover
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +43,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EventRepeat
 import androidx.compose.material.icons.filled.Explore
@@ -51,10 +57,13 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.toShape
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -96,11 +105,17 @@ import top.saltfish.ech0.data.Tag
 import top.saltfish.ech0.data.repo.ContentBus
 import top.saltfish.ech0.data.repo.PostStore
 import top.saltfish.ech0.data.repo.SiteStore
+import top.saltfish.ech0.data.isCancellationLike
 import top.saltfish.ech0.data.rethrowCancellationLike
 import top.saltfish.ech0.ui.AppNav
 import top.saltfish.ech0.ui.common.AppMessages
 import top.saltfish.ech0.ui.common.ContentPadding
+import top.saltfish.ech0.ui.common.Ech0AnimatedText
 import top.saltfish.ech0.ui.common.Ech0OverlayTopBar
+import top.saltfish.ech0.ui.common.Ech0Loading
+import top.saltfish.ech0.ui.common.Ech0ShapeBadge
+import top.saltfish.ech0.ui.common.ech0Enter
+import top.saltfish.ech0.ui.common.ech0PressScale
 import top.saltfish.ech0.ui.common.echoCardKey
 import top.saltfish.ech0.ui.common.echoCoverKey
 import top.saltfish.ech0.ui.common.echoSharedBounds
@@ -116,6 +131,8 @@ import top.saltfish.ech0.ui.common.RefreshIconButton
 import top.saltfish.ech0.ui.common.SettingsListRow
 import top.saltfish.ech0.ui.common.TagChip
 import top.saltfish.ech0.ui.common.dockContentPadding
+import top.saltfish.ech0.ui.common.ech0CardBorder
+import top.saltfish.ech0.ui.common.ech0CardColors
 import top.saltfish.ech0.ui.common.formatTime
 import top.saltfish.ech0.ui.common.isCacheStale
 import top.saltfish.ech0.data.userMessage
@@ -148,6 +165,24 @@ fun DiscoverScreen(nav: AppNav) {
     val pullState = rememberPullToRefreshState()
     var silentRefreshing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    // 随机一条：点整行或右侧按钮都能掷一次；失败给明确提示，不再静默
+    fun rollRandom() {
+        if (randomBusy) return
+        scope.launch {
+            randomBusy = true
+            randomEcho = null
+            try {
+                randomEcho = Ech0Api.randomEcho()
+            } catch (e: Exception) {
+                if (!e.isCancellationLike()) {
+                    AppMessages.show(e.userMessage().ifBlank { "没有抽到，请稍后再试" })
+                }
+            } finally {
+                randomBusy = false
+            }
+        }
+    }
 
     fun loadAll(silent: Boolean = false) {
         val requestBase = Ech0Api.base()
@@ -325,61 +360,56 @@ fun DiscoverScreen(nav: AppNav) {
                     ErrorCard(message = it, onRetry = { loadAll() })
                 }
 
-                // 今日（直显 + 计数）
-                SectionCard(icon = Icons.Filled.WbSunny, title = "今日", count = todayList.size.takeIf { it > 0 }) {
+                // 今日（单层分组卡 + 紧凑行 + 分隔线）
+                SectionCard(icon = Icons.Filled.WbSunny, title = "今日", count = todayList.size.takeIf { it > 0 }, enterIndex = 0) {
                     if (refreshing && todayList.isEmpty()) Loading()
-                    else EchoMiniList(todayList) { nav.openDetail(it) }
+                    else EchoMiniList(todayList, emptyText = "今天还没有新内容") { nav.openDetail(it) }
                 }
 
                 // 热门（直显 top5）
-                SectionCard(icon = Icons.Filled.LocalFireDepartment, title = "热门", count = hotList.size.takeIf { it > 0 }) {
+                SectionCard(icon = Icons.Filled.LocalFireDepartment, title = "热门", count = hotList.size.takeIf { it > 0 }, enterIndex = 1) {
                     if (refreshing && hotList.isEmpty()) Loading()
-                    else EchoMiniList(hotList) { nav.openDetail(it) }
+                    else EchoMiniList(hotList, emptyText = "暂无热门内容") { nav.openDetail(it) }
                 }
 
                 // 那年今日
-                SectionCard(icon = Icons.Filled.EventRepeat, title = "那年今日", count = otdList.size.takeIf { it > 0 }) {
+                SectionCard(icon = Icons.Filled.EventRepeat, title = "那年今日", count = otdList.size.takeIf { it > 0 }, enterIndex = 2) {
                     if (refreshing && otdList.isEmpty()) Loading()
-                    else if (otdList.isEmpty()) {
-                        Text(
-                            "这些年的今天还没有记录",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        EchoMiniList(otdList) { nav.openDetail(it) }
-                    }
+                    else EchoMiniList(otdList, emptyText = "这些年的今天还没有记录") { nav.openDetail(it) }
                 }
 
                 // 随机一条（action 语法：trailing 图标钮 = 掷一次；结果可点进详情）
-                SettingsListRow(
-                    icon = Icons.Filled.Casino,
-                    title = "手气不错 · 随机一条",
-                    valueText = randomEcho?.let { formatTime(it.created_at) },
-                    onClick = { randomEcho?.let { nav.openDetail(it.id) } },
-                    trailing = {
-                        if (randomBusy) {
-                            LoadingIndicator(modifier = Modifier.size(24.dp))
-                        } else {
-                            IconButton(
-                                onClick = {
-                                    randomEcho = null
-                                    scope.launch {
-                                        randomBusy = true
-                                        runCatching { randomEcho = Ech0Api.randomEcho() }
-                                        randomBusy = false
-                                    }
+                Card(
+                    modifier = Modifier.fillMaxWidth().ech0Enter(index = 3, key = "discover_random"),
+                    shape = MaterialTheme.shapes.largeIncreased,
+                    colors = ech0CardColors(),
+                    border = ech0CardBorder()
+                ) {
+                    SettingsListRow(
+                        icon = Icons.Filled.Casino,
+                        title = "手气不错 · 随机一条",
+                        iconBadge = true,
+                        valueText = when {
+                            randomBusy -> "正在翻一条…"
+                            randomEcho != null -> "${formatTime(randomEcho!!.created_at)} · 点按再翻一条"
+                            else -> "点按随机翻一条旧说说"
+                        },
+                        onClick = { rollRandom() },
+                        trailing = {
+                            if (randomBusy) {
+                                Ech0Loading(size = 24.dp, contained = true)
+                            } else {
+                                IconButton(onClick = { rollRandom() }) {
+                                    Icon(
+                                        Icons.Filled.Refresh, contentDescription = "换一条",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
                                 }
-                            ) {
-                                Icon(
-                                    Icons.Filled.Refresh, contentDescription = "换一条",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(22.dp)
-                                )
                             }
                         }
-                    }
-                )
+                    )
+                }
                 // 随机结果卡：弹出/收起展开动画
                 val reduceMotion = LocalReduceMotion.current
                 AnimatedVisibility(
@@ -392,32 +422,60 @@ fun DiscoverScreen(nav: AppNav) {
                     ) + fadeOut(tween(if (reduceMotion) 0 else 120))
                 ) {
                     randomEcho?.let { e ->
-                        Card(shape = MaterialTheme.shapes.largeIncreased) {
+                        val cardInteraction = remember(e.id) { MutableInteractionSource() }
+                        Card(
+                            onClick = { nav.openDetail(e.id) },
+                            interactionSource = cardInteraction,
+                            modifier = Modifier.fillMaxWidth().ech0PressScale(
+                                cardInteraction,
+                                pressedScale = 0.98f
+                            ),
+                            shape = MaterialTheme.shapes.largeIncreased,
+                            colors = ech0CardColors(),
+                            border = ech0CardBorder()
+                        ) {
                             Column(
                                 Modifier
                                     .fillMaxWidth()
-                                    .clickable { nav.openDetail(e.id) }
                                     .padding(14.dp)
                             ) {
                                 MarkdownText(
                                     markdown = e.content.ifBlank { "（无文字）" }.take(300),
                                     style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp)
                                 )
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "查看详情",
+                                        style = MaterialTheme.typography.labelSmallEmphasized,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Icon(
+                                        Icons.Filled.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
                 // 热力图：即使这 30 天没有发布，也保留隐约的格子
-                SectionCard(icon = null, title = "近 30 天") {
-                    HeatmapView(heatmap)
+                SectionCard(icon = null, title = "近 30 天", enterIndex = 4) {
+                    Box(Modifier.padding(horizontal = 16.dp)) { HeatmapView(heatmap) }
                 }
 
                 // 标签
                 if (tags.isNotEmpty()) {
-                    SectionCard(icon = Icons.Filled.Tag, title = "标签", count = tags.size) {
+                    SectionCard(icon = Icons.Filled.Tag, title = "标签", count = tags.size, enterIndex = 5) {
                         androidx.compose.foundation.layout.FlowRow(
-                            Modifier.fillMaxWidth(),
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             tags.take(12).forEach { tag ->
@@ -429,21 +487,35 @@ fun DiscoverScreen(nav: AppNav) {
             }
 
             // Zen（小行卡，跳转语法）
-            SettingsListRow(
-                icon = Icons.Filled.AutoAwesome,
-                title = "Zen 沉浸浏览",
-                chevron = true,
-                enabled = configured,
-                onClick = { if (configured) nav.openZen() }
-            )
+            Card(
+                modifier = Modifier.fillMaxWidth().ech0Enter(index = 6, key = "discover_zen"),
+                shape = MaterialTheme.shapes.largeIncreased,
+                colors = ech0CardColors(),
+                border = ech0CardBorder()
+            ) {
+                SettingsListRow(
+                    icon = Icons.Filled.AutoAwesome,
+                    title = "Zen 沉浸浏览",
+                    iconBadge = true,
+                    chevron = true,
+                    enabled = configured,
+                    onClick = { if (configured) nav.openZen() }
+                )
+            }
 
             Spacer(Modifier.height(dockContentPadding()))
         }
         }
         AnimatedVisibility(
             visible = compactTopBar,
-            enter = if (LocalReduceMotion.current) fadeIn(tween(0)) else fadeIn(tween(180)),
-            exit = fadeOut(tween(if (LocalReduceMotion.current) 0 else 120)),
+            enter = if (LocalReduceMotion.current) fadeIn(tween(0)) else fadeIn(tween(180)) + slideInVertically(
+                animationSpec = tween(220),
+                initialOffsetY = { -it / 2 }
+            ),
+            exit = if (LocalReduceMotion.current) fadeOut(tween(0)) else fadeOut(tween(120)) + slideOutVertically(
+                animationSpec = tween(140),
+                targetOffsetY = { -it / 2 }
+            ),
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             DiscoverCompactTopBar(
@@ -462,11 +534,12 @@ private fun DiscoverHeroHeader(
     Row(
         Modifier
             .fillMaxWidth()
+            .ech0Enter(key = "discover_hero")
             .padding(top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(
-            shape = CircleShape,
+            shape = MaterialShapes.Cookie9Sided.toShape(),
             color = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             modifier = Modifier.size(44.dp)
@@ -481,16 +554,18 @@ private fun DiscoverHeroHeader(
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text("发现", style = MaterialTheme.typography.headlineSmall)
+            Text("发现", style = MaterialTheme.typography.headlineSmallEmphasized)
             Spacer(Modifier.height(2.dp))
             Text(
                 "今日 · 热门 · 那年今日",
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMediumEmphasized,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         Spacer(Modifier.width(8.dp))
-        RefreshIconButton(refreshing = refreshing) { onRefresh() }
+        Ech0TopPill(color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.9f)) {
+            RefreshIconButton(refreshing = refreshing) { onRefresh() }
+        }
     }
 }
 
@@ -518,7 +593,7 @@ private fun DiscoverCompactTopBar(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        shape = CircleShape,
+                        shape = MaterialShapes.Cookie4Sided.toShape(),
                         color = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(24.dp)
@@ -532,7 +607,7 @@ private fun DiscoverCompactTopBar(
                         }
                     }
                     Spacer(Modifier.width(8.dp))
-                    Text("发现", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    Text("发现", style = MaterialTheme.typography.titleSmallEmphasized, maxLines = 1)
                 }
             }
             Spacer(Modifier.weight(1f))
@@ -545,8 +620,12 @@ private fun DiscoverCompactTopBar(
 
 @Composable
 private fun Loading() {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        LoadingIndicator(modifier = Modifier.size(20.dp))
+    Row(
+        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Ech0Loading(size = 20.dp, contained = true)
         Text(
             "加载中…",
             style = MaterialTheme.typography.bodySmall,
@@ -555,30 +634,43 @@ private fun Loading() {
     }
 }
 
+/** 发现页分组卡：单层卡片 + 标题行，内容区由列表行 / 热力图 / 标签自行控制内边距 */
 @Composable
 private fun SectionCard(
     title: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector?,
     count: Int? = null,
+    enterIndex: Int = 0,
     content: @Composable () -> Unit
 ) {
-    Card(shape = MaterialTheme.shapes.largeIncreased) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+    Card(
+        modifier = Modifier.fillMaxWidth().ech0Enter(index = enterIndex, key = "section_$title"),
+        shape = MaterialTheme.shapes.largeIncreased,
+        colors = ech0CardColors(),
+        border = ech0CardBorder()
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 if (icon != null) {
-                    Icon(
-                        icon, contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
+                    Ech0ShapeBadge(
+                        icon = icon,
+                        size = 28.dp,
+                        iconSize = 16.dp,
+                        shape = MaterialShapes.Cookie4Sided
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(10.dp))
                 }
                 Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.weight(1f))
                 if (count != null) {
-                    Text(
-                        "$count 条",
-                        style = MaterialTheme.typography.labelSmall,
+                    Ech0AnimatedText(
+                        text = "$count 条",
+                        style = MaterialTheme.typography.labelSmallEmphasized,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -588,43 +680,70 @@ private fun SectionCard(
     }
 }
 
+/** 去掉 Markdown 标记并把多段文本压成单行预览，避免小卡第二行只剩一个省略号 */
+private fun echoPreviewText(content: String): String = content
+    .replace(Regex("!\\[[^\\]]*\\]\\([^)]*\\)"), " ")
+    .replace(Regex("[#`*~\\[\\]>]+"), "")
+    .replace(Regex("\\s+"), " ")
+    .trim()
+
 @Composable
-private fun EchoMiniList(list: List<Echo>, onClick: (String) -> Unit) {
+private fun EchoMiniList(
+    list: List<Echo>,
+    emptyText: String = "暂无内容",
+    onClick: (String) -> Unit
+) {
     if (list.isEmpty()) {
         Text(
-            "暂无内容",
+            emptyText,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
         )
         return
     }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        list.take(5).forEach { e ->
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                onClick = { onClick(e.id) }
+    Column {
+        list.take(5).forEachIndexed { index, e ->
+            if (index > 0) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                )
+            }
+            val preview = echoPreviewText(e.content).ifBlank { "（图片说说）" }.take(120)
+            val rowInteraction = remember(e.id) { MutableInteractionSource() }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .ech0PressScale(rowInteraction, pressedScale = 0.985f)
+                    .clickable(
+                        interactionSource = rowInteraction,
+                        indication = LocalIndication.current
+                    ) { onClick(e.id) }
+                    .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(Modifier.fillMaxWidth().padding(9.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            formatTime(e.created_at),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(Modifier.height(3.dp))
+                Column(Modifier.weight(1f)) {
                     Text(
-                        e.content.ifBlank { "（图片说说）" }.replace(Regex("[#`*~\\[\\]>]+"), "").take(80),
+                        preview,
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        formatTime(e.created_at),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    Icons.Filled.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }
@@ -649,12 +768,17 @@ private fun HeatmapView(days: List<HeatmapDay>) {
             Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 week.forEach { day ->
                     val intensity = if (maxCount == 0) 0f else day.count.toFloat() / maxCount
-                    val color = when {
+                    val targetColor = when {
                         day.count == 0 -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.35f)
                         intensity > 0.66f -> primary
                         intensity > 0.33f -> primary.copy(0.7f)
                         else -> primary.copy(0.4f)
                     }
+                    val color by animateColorAsState(
+                        targetValue = targetColor,
+                        animationSpec = tween(320),
+                        label = "heatmapCell"
+                    )
                     Box(
                         Modifier
                             .weight(1f)
@@ -740,11 +864,11 @@ fun ZenScreen(onClose: () -> Unit, onOpenDetail: (String) -> Unit) {
             navigationContentDescription = "关闭",
             actions = {
                 if (loading) {
-                    LoadingIndicator(modifier = Modifier.size(22.dp))
+                    Ech0Loading(size = 22.dp, contained = true)
                 } else if (items.isNotEmpty()) {
-                    Text(
-                        "${items.size} 条",
-                        style = MaterialTheme.typography.labelMedium,
+                    Ech0AnimatedText(
+                        text = "${items.size} 条",
+                        style = MaterialTheme.typography.labelMediumEmphasized,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(end = 16.dp)
                     )
@@ -778,13 +902,17 @@ fun ZenScreen(onClose: () -> Unit, onOpenDetail: (String) -> Unit) {
                     } else {
                         Modifier
                     }
+                    val zenInteraction = remember(echo.id) { MutableInteractionSource() }
                     Card(
                         onClick = {
                             saveZenPosition()
                             onOpenDetail(echo.id)
                         },
-                        modifier = sharedCard,
-                        shape = MaterialTheme.shapes.largeIncreased
+                        interactionSource = zenInteraction,
+                        modifier = sharedCard.ech0PressScale(zenInteraction, pressedScale = 0.98f),
+                        shape = MaterialTheme.shapes.largeIncreased,
+                        colors = ech0CardColors(),
+                        border = ech0CardBorder()
                     ) {
                     Column(Modifier.fillMaxWidth().padding(10.dp)) {
                         val imageFile = echo.echo_files.firstOrNull()?.file

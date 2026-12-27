@@ -29,6 +29,7 @@ fun Throwable.userMessage(): String {
         val serverMessage = message.orEmpty().trim()
         return when {
             code == "NO_BASE_URL" -> "请先在设置中填写实例地址"
+            code.equals("ACCOUNT_DISABLED", ignoreCase = true) -> "账号已被停用，请联系管理员"
             code.startsWith("TOKEN_") || httpCode == 401 -> "登录状态已失效，请重新登录"
             code.contains("FORBIDDEN", ignoreCase = true) || httpCode == 403 -> "没有权限执行这个操作"
             httpCode == 404 -> "内容不存在或已经被删除"

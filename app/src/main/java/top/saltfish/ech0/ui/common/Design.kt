@@ -3,10 +3,20 @@
 package top.saltfish.ech0.ui.common
 
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,19 +36,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ButtonGroupScope
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardColors
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LoadingIndicator
@@ -64,6 +79,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -85,12 +101,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
 import coil.compose.AsyncImage
@@ -164,8 +183,111 @@ fun rememberMorphShape(
     }
 }
 
+/**
+ * M3E 图标徽章：用 MaterialShapes 形状替代千篇一律的圆形底。
+ * morphFrom 非空且 animateOnEnter 时，入场从 morphFrom 形变到 shape，形成 Expressive 品牌动效。
+ */
+@Composable
+fun Ech0ShapeBadge(
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+    iconSize: Dp = 20.dp,
+    containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+    shape: RoundedPolygon = MaterialShapes.Cookie4Sided,
+    morphFrom: RoundedPolygon? = null,
+    animateOnEnter: Boolean = false
+) {
+    val reduceMotion = LocalReduceMotion.current
+    val enterSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val progress = remember(morphFrom, shape, animateOnEnter, reduceMotion) {
+        Animatable(if (morphFrom != null && animateOnEnter && !reduceMotion) 0f else 1f)
+    }
+    LaunchedEffect(morphFrom, shape, animateOnEnter, reduceMotion) {
+        if (morphFrom != null && animateOnEnter && !reduceMotion) {
+            progress.animateTo(1f, enterSpec)
+        }
+    }
+    val badgeShape = if (morphFrom != null) {
+        rememberMorphShape(morphFrom, shape, progress.value)
+    } else {
+        shape.toShape()
+    }
+    Surface(
+        modifier = modifier.size(size),
+        shape = badgeShape,
+        color = containerColor,
+        contentColor = contentColor
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(iconSize))
+        }
+    }
+}
+
 /** 全局减少动效：应用内设置 + 系统“移除动画”都应命中 */
 val LocalReduceMotion = staticCompositionLocalOf { false }
+
+/**
+ * M3E tonal 胶囊 chip：统一替代 SuggestionChip / AssistChip / InputChip。
+ * 选中时颜色平滑过渡，按压缩放，支持前后图标。
+ */
+@Composable
+fun Ech0Chip(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    trailingIcon: ImageVector? = null,
+    trailingContentDescription: String? = null,
+    selected: Boolean = false
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val container by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.secondaryContainer,
+        animationSpec = tween(160),
+        label = "ech0ChipContainer"
+    )
+    val content by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+        else MaterialTheme.colorScheme.onSecondaryContainer,
+        animationSpec = tween(160),
+        label = "ech0ChipContent"
+    )
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = MaterialTheme.shapes.small,
+        color = container,
+        contentColor = content,
+        modifier = modifier.ech0PressScale(interaction, pressedScale = 0.93f)
+    ) {
+        Row(
+            Modifier.padding(
+                start = if (leadingIcon != null) 8.dp else 12.dp,
+                end = if (trailingIcon != null) 8.dp else 12.dp,
+                top = 6.dp,
+                bottom = 6.dp
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (leadingIcon != null) {
+                Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(16.dp))
+            }
+            Text(label, style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1)
+            if (trailingIcon != null) {
+                Icon(
+                    trailingIcon,
+                    contentDescription = trailingContentDescription,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF0B57D0),
@@ -458,6 +580,38 @@ private fun scaledTypography(scale: Float): Typography {
     )
 }
 
+// ---------- 统一卡片层级：页面背景 → 内容卡 → 卡内嵌块 ----------
+// 浅色：最亮容器（近白）+ 发丝描边；深色：比背景亮一档的容器 + 发丝描边。
+// 卡内嵌块（评论容器、热搜条等）在浅色用 surfaceContainerLow，深色用 surfaceContainerHigh。
+
+@Composable
+fun ech0IsDarkScheme(): Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+
+@Composable
+fun ech0CardColors(): CardColors {
+    val scheme = MaterialTheme.colorScheme
+    return CardDefaults.cardColors(
+        containerColor = if (ech0IsDarkScheme()) scheme.surfaceContainerLow
+        else scheme.surfaceContainerLowest,
+        contentColor = scheme.onSurface
+    )
+}
+
+@Composable
+fun ech0CardBorder(): BorderStroke {
+    val scheme = MaterialTheme.colorScheme
+    return BorderStroke(
+        width = 1.dp,
+        color = scheme.outlineVariant.copy(alpha = if (ech0IsDarkScheme()) 0.38f else 0.55f)
+    )
+}
+
+@Composable
+fun ech0InsetColor(): Color {
+    val scheme = MaterialTheme.colorScheme
+    return if (ech0IsDarkScheme()) scheme.surfaceContainerHigh else scheme.surfaceContainerLow
+}
+
 /** 主题背景画笔；设置页预览与根背景共用，保证所见即所得 */
 @Composable
 fun appBackgroundBrush(style: String): Brush {
@@ -613,7 +767,7 @@ fun Ech0OverlayTopBar(
                     }
                     Text(
                         title,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleSmallEmphasized,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -654,15 +808,18 @@ fun SettingsListRow(
     chevron: Boolean = false,
     enabled: Boolean = true,
     iconTint: Color? = null,
+    /** true 时图标放进主色 tonal 圆底，与设置首页分类卡一致 */
+    iconBadge: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     val row: @Composable () -> Unit = {
         ListItem(
             headlineContent = {
                 Text(
                     title,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyLargeEmphasized,
                     color = if (enabled) MaterialTheme.colorScheme.onSurface
                     else MaterialTheme.colorScheme.onSurface.copy(0.5f)
                 )
@@ -671,12 +828,23 @@ fun SettingsListRow(
                 { Text(it, style = MaterialTheme.typography.bodySmall) }
             },
             leadingContent = icon?.let {
-                {
-                    Icon(
-                        it, contentDescription = null,
-                        tint = iconTint ?: MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp)
-                    )
+                if (iconBadge) {
+                    {
+                        Ech0ShapeBadge(
+                            icon = it,
+                            size = 40.dp,
+                            iconSize = 20.dp,
+                            shape = MaterialShapes.Cookie4Sided
+                        )
+                    }
+                } else {
+                    {
+                        Icon(
+                            it, contentDescription = null,
+                            tint = iconTint ?: MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
             },
             trailingContent = {
@@ -696,7 +864,10 @@ fun SettingsListRow(
         Surface(
             onClick = onClick,
             color = Color.Transparent,
-            modifier = modifier.fillMaxWidth()
+            interactionSource = interactionSource,
+            modifier = modifier
+                .fillMaxWidth()
+                .ech0PressScale(interactionSource, enabled = enabled, pressedScale = 0.985f)
         ) { row() }
     } else {
         Box(modifier.fillMaxWidth()) { row() }
@@ -810,6 +981,20 @@ fun Ech0Loading(
     }
 }
 
+/** M3E 波浪线性进度：用于顶部静默刷新 / 长任务进度，视觉比普通进度条更轻 */
+@Composable
+fun Ech0LinearWavyProgress(
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.primary,
+    trackColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest
+) {
+    LinearWavyProgressIndicator(
+        modifier = modifier,
+        color = color,
+        trackColor = trackColor
+    )
+}
+
 // ---------- 顶部浮动胶囊：无底色，仅靠描边区分边缘 ----------
 
 @Composable
@@ -848,8 +1033,10 @@ fun EmptyStateCard(
     onSecondaryAction: (() -> Unit)? = null
 ) {
     Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.largeIncreased
+        modifier = modifier.fillMaxWidth().ech0Enter(key = title),
+        shape = MaterialTheme.shapes.largeIncreased,
+        colors = ech0CardColors(),
+        border = ech0CardBorder()
     ) {
         Column(
             Modifier.fillMaxWidth().padding(24.dp),
@@ -857,21 +1044,16 @@ fun EmptyStateCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (icon != null) {
-                Surface(
-                    modifier = Modifier.size(56.dp),
-                    shape = MaterialShapes.Arch.toShape(),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(
-                            icon, contentDescription = null,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                }
+                Ech0ShapeBadge(
+                    icon = icon,
+                    size = 64.dp,
+                    iconSize = 30.dp,
+                    shape = MaterialShapes.Arch,
+                    morphFrom = MaterialShapes.Cookie4Sided,
+                    animateOnEnter = true
+                )
             }
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
             if (hint != null) {
                 Text(
                     hint,
@@ -906,15 +1088,18 @@ fun ErrorCard(
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                Icons.Filled.ErrorOutline, contentDescription = null,
-                tint = MaterialTheme.colorScheme.onErrorContainer,
-                modifier = Modifier.size(22.dp)
+            Ech0ShapeBadge(
+                icon = Icons.Filled.ErrorOutline,
+                size = 34.dp,
+                iconSize = 19.dp,
+                containerColor = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.14f),
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                shape = MaterialShapes.Cookie4Sided
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Text(
                 message,
                 style = MaterialTheme.typography.bodySmall,
@@ -935,7 +1120,136 @@ fun ErrorCard(
     }
 }
 
-// ---------- 统一确认对话框 ----------
+// ---------- 统一 M3E 对话框（Expressive 形状 + 弹簧入场） ----------
+
+@Composable
+fun Ech0Dialog(
+    title: String,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    text: String? = null,
+    destructive: Boolean = false,
+    confirmText: String? = null,
+    onConfirm: (() -> Unit)? = null,
+    dismissText: String? = "取消",
+    onDismiss: (() -> Unit)? = null,
+    confirmEnabled: Boolean = true,
+    content: (@Composable ColumnScope.() -> Unit)? = null
+) {
+    val reduceMotion = LocalReduceMotion.current
+    val visibleState = remember {
+        MutableTransitionState(false).apply { targetState = true }
+    }
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            Modifier.fillMaxSize().padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedVisibility(
+                visibleState = visibleState,
+                enter = if (reduceMotion) {
+                    fadeIn(tween(0))
+                } else {
+                    fadeIn(tween(160)) + scaleIn(
+                        initialScale = 0.9f,
+                        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
+                    )
+                },
+                exit = fadeOut(tween(if (reduceMotion) 0 else 120))
+            ) {
+                Surface(
+                    modifier = modifier.widthIn(max = 400.dp).fillMaxWidth(),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    tonalElevation = 4.dp,
+                    shadowElevation = 10.dp,
+                    border = ech0CardBorder()
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (icon != null) {
+                            Ech0ShapeBadge(
+                                icon = icon,
+                                size = 56.dp,
+                                iconSize = 26.dp,
+                                containerColor = if (destructive) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                },
+                                contentColor = if (destructive) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                },
+                                shape = MaterialShapes.Cookie4Sided,
+                                morphFrom = MaterialShapes.Circle,
+                                animateOnEnter = true
+                            )
+                        }
+                        Text(
+                            title,
+                            style = MaterialTheme.typography.titleLargeEmphasized,
+                            textAlign = TextAlign.Center
+                        )
+                        if (text != null) {
+                            Text(
+                                text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        content?.invoke(this)
+                        if (confirmText != null || dismissText != null) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(top = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (dismissText != null) {
+                                    TextButton(onClick = { onDismiss?.invoke() ?: onDismissRequest() }) {
+                                        Text(
+                                            dismissText,
+                                            style = MaterialTheme.typography.labelLargeEmphasized
+                                        )
+                                    }
+                                }
+                                if (confirmText != null) {
+                                    Button(
+                                        onClick = { onConfirm?.invoke() },
+                                        enabled = confirmEnabled,
+                                        colors = if (destructive) {
+                                            ButtonDefaults.buttonColors(
+                                                containerColor = MaterialTheme.colorScheme.error,
+                                                contentColor = MaterialTheme.colorScheme.onError
+                                            )
+                                        } else {
+                                            ButtonDefaults.buttonColors()
+                                        }
+                                    ) {
+                                        Text(
+                                            confirmText,
+                                            style = MaterialTheme.typography.labelLargeEmphasized
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun ConfirmDialog(
@@ -944,16 +1258,14 @@ fun ConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    Ech0Dialog(
+        title = title,
         onDismissRequest = onDismiss,
-        title = { Text(title, style = MaterialTheme.typography.titleMedium) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(confirmText, color = MaterialTheme.colorScheme.error)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        }
+        icon = Icons.Filled.Delete,
+        destructive = true,
+        confirmText = confirmText,
+        onConfirm = onConfirm,
+        dismissText = "取消",
+        onDismiss = onDismiss
     )
 }

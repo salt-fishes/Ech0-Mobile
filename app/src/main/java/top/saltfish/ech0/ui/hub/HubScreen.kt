@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 
 package top.saltfish.ech0.ui.hub
 
@@ -8,12 +8,16 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -27,6 +31,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -38,9 +43,13 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.ModeComment
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconToggleButton
@@ -102,6 +111,7 @@ import top.saltfish.ech0.data.DiskCache
 import top.saltfish.ech0.data.Ech0Api
 import top.saltfish.ech0.data.Ech0Store
 import top.saltfish.ech0.data.Echo
+import top.saltfish.ech0.data.rememberRemoteServerVersion
 import top.saltfish.ech0.data.EchoQueryDto
 import top.saltfish.ech0.data.LikeController
 import top.saltfish.ech0.data.isCancellationLike
@@ -111,10 +121,21 @@ import top.saltfish.ech0.data.repo.SiteStore
 import top.saltfish.ech0.data.rethrowCancellationLike
 import top.saltfish.ech0.ui.AppNav
 import top.saltfish.ech0.ui.common.AppMessages
+import top.saltfish.ech0.ui.events.CommentFocusBus
 import top.saltfish.ech0.ui.common.ContentPadding
+import top.saltfish.ech0.ui.common.EchoActionsRow
+import top.saltfish.ech0.ui.common.EchoContent
 import top.saltfish.ech0.ui.common.EchoExtensionCard
+import top.saltfish.ech0.ui.common.EchoShareAction
+import top.saltfish.ech0.ui.common.Ech0AnimatedText
 import top.saltfish.ech0.ui.common.Ech0Loading
 import top.saltfish.ech0.ui.common.Ech0TopPill
+import top.saltfish.ech0.ui.common.ech0Enter
+import top.saltfish.ech0.ui.events.ExportImageBus
+import top.saltfish.ech0.ui.common.compactBarScrimBrush
+import top.saltfish.ech0.ui.common.ech0CardBorder
+import top.saltfish.ech0.ui.common.ech0CardColors
+import top.saltfish.ech0.ui.common.ech0IsDarkScheme
 import top.saltfish.ech0.ui.common.echoCardKey
 import top.saltfish.ech0.ui.common.echoImageAspects
 import top.saltfish.ech0.ui.common.echoImageKeys
@@ -123,7 +144,7 @@ import top.saltfish.ech0.ui.common.echoSharedBounds
 import top.saltfish.ech0.ui.common.echoSharedElement
 import top.saltfish.ech0.ui.common.EmptyStateCard
 import top.saltfish.ech0.ui.common.ErrorCard
-import top.saltfish.ech0.ui.common.ImageViewerBus
+import top.saltfish.ech0.ui.events.ImageViewerBus
 import top.saltfish.ech0.ui.common.LaunchSession
 import top.saltfish.ech0.ui.common.LocalReduceMotion
 import top.saltfish.ech0.ui.common.MarkdownText
@@ -133,21 +154,30 @@ import top.saltfish.ech0.ui.common.RefreshIconButton
 import top.saltfish.ech0.ui.common.ScrollMemory
 import top.saltfish.ech0.ui.common.TagChip
 import top.saltfish.ech0.ui.common.dockContentPadding
+import top.saltfish.ech0.ui.common.exportPostOf
 import top.saltfish.ech0.ui.common.formatTime
+import top.saltfish.ech0.ui.common.rememberEchoLike
 import top.saltfish.ech0.ui.common.imageUrlsOf
+import top.saltfish.ech0.ui.common.shareTextOf
 import top.saltfish.ech0.ui.common.monthOf
 import top.saltfish.ech0.ui.common.monthsOf
 import top.saltfish.ech0.ui.common.isCacheStale
 import top.saltfish.ech0.data.userMessage
+import top.saltfish.ech0.data.net.displayUrl
+import top.saltfish.ech0.data.net.hostOf
 import java.net.URI
 
-private fun hostOf(url: String): String = runCatching { URI(url).host ?: "" }.getOrDefault("")
-
-private data class HubPost(
+internal data class HubPost(
     val echo: Echo,
     val source: String,
     val sourceUrl: String
 )
+
+/** 聚合去重 / 列表 key：来源 + 说说 id，避免不同实例的相同 id 互相覆盖 */
+internal fun hubKey(sourceUrl: String, echoId: String): String =
+    sourceUrl.trimEnd('/') + "|" + echoId
+
+internal fun hubPostKey(post: HubPost): String = hubKey(post.sourceUrl, post.echo.id)
 
 /** 分页以「来源」为单位：某个友链失败不会拖住其他来源，也不会跳过失败页 */
 private data class HubSource(
@@ -168,10 +198,6 @@ private fun sameInstance(a: String, b: String): Boolean =
     a.trimEnd('/').equals(b.trimEnd('/'), ignoreCase = true)
 
 private fun instanceKey(url: String): String = url.trimEnd('/').lowercase()
-
-/** 去掉协议和末尾斜杠，用于展示带子路径的实例地址 */
-private fun displayUrl(url: String): String =
-    url.trimEnd('/').removePrefix("https://").removePrefix("http://")
 
 /** 友链：本站 + Connect 实例互联聚合时间线 */
 @Composable
@@ -197,6 +223,8 @@ fun HubScreen(nav: AppNav) {
     var error by remember { mutableStateOf<String?>(null) }
     var loadMoreError by remember { mutableStateOf<String?>(null) }
     var showMonthPanel by remember { mutableStateOf(false) }
+    // null = 全部来源；否则只看某个实例（sourceUrl）
+    var sourceFilter by remember { mutableStateOf<String?>(null) }
     // 每个来源已加载到第几页、是否已到底、上次是否失败；失败页不推进，重试仍从原页开始
     var sourcePages by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var exhaustedSources by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -254,6 +282,11 @@ fun HubScreen(nav: AppNav) {
                 friends.clear(); friends.addAll(remoteFriends)
             }
             val friendSnapshot = remoteFriends ?: friends.toList()
+            friendSnapshot.forEach { friend ->
+                if (friend.server_url.isNotBlank() && friend.version.isNotBlank()) {
+                    rememberRemoteServerVersion(friend.server_url, friend.version)
+                }
+            }
             val sources = buildList {
                 add(HubSource(localBase, displaySelf.server_name))
                 friendSnapshot.forEach { friend ->
@@ -337,10 +370,10 @@ fun HubScreen(nav: AppNav) {
             val allOk = failed.isEmpty()
             // 全部成功后整体替换；部分失败时保留旧内容并合并成功来源，避免刷新把列表清空
             if (reset && !silent && allOk) merged.clear()
-            val seen = merged.mapTo(mutableSetOf()) { it.echo.id }
-            val fresh = incoming.filter { seen.add(it.echo.id) }
+            val seen = merged.mapTo(mutableSetOf()) { hubPostKey(it) }
+            val fresh = incoming.filter { seen.add(hubPostKey(it)) }
             fresh.forEach { merged.add(it) }
-            val sorted = merged.distinctBy { it.echo.id }.sortedByDescending { it.echo.created_at }
+            val sorted = merged.distinctBy { hubPostKey(it) }.sortedByDescending { it.echo.created_at }
             merged.clear(); merged.addAll(sorted)
 
             val sourceKeys = sources.mapTo(mutableSetOf()) { it.key }
@@ -406,6 +439,7 @@ fun HubScreen(nav: AppNav) {
             sourcePages = emptyMap()
             exhaustedSources = emptySet()
             lastSavedAt = 0L
+            sourceFilter = null
             endReached = false
             error = null
             loadMoreError = null
@@ -420,7 +454,7 @@ fun HubScreen(nav: AppNav) {
                 self = cached.self
                 friends.addAll(cached.friends)
                 knownFriends = cached.lastSeenFriends.ifEmpty { cached.friends }
-                cached.merged.distinctBy { it.echo.id }.forEach {
+                cached.merged.distinctBy { hubKey(it.sourceUrl, it.echo.id) }.forEach {
                     merged.add(HubPost(it.echo, it.source, it.sourceUrl))
                 }
                 sourcePages = cached.sourcePages
@@ -482,13 +516,24 @@ fun HubScreen(nav: AppNav) {
         "${friends.size}/$totalInstances 个实例"
     }
 
+    fun sourceLabel(key: String?): String {
+        if (key.isNullOrBlank()) return ""
+        if (key == localUrl) return "本站"
+        return friends.firstOrNull { it.server_url.trimEnd('/') == key }
+            ?.server_name?.takeIf { it.isNotBlank() }
+            ?: displayUrl(key)
+    }
+    fun filterPosts(list: List<HubPost>): List<HubPost> =
+        sourceFilter?.let { f -> list.filter { it.sourceUrl.trimEnd('/') == f } } ?: list
+
+    val visibleMerged = filterPosts(merged)
+    val activeSourceName = sourceLabel(sourceFilter)
+    val showInstanceNotice = !refreshing && error == null &&
+        (friends.isEmpty() || missingFriends.isNotEmpty())
     val hubHeaderCount = (if (error != null) 1 else 0) +
         1 + // Hero Header
-        1 + // 本站 hero
-        1 + // 友链实例标题
-        (if (!refreshing && friends.isEmpty() && error == null) 1 else 0) +
-        (if (!refreshing && friends.isNotEmpty() && missingFriends.isNotEmpty()) 1 else 0) +
-        friends.size +
+        1 + // 实例横条
+        (if (showInstanceNotice) 1 else 0) +
         1 // 聚合时间线标题
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = ScrollMemory.hubIndex,
@@ -508,7 +553,7 @@ fun HubScreen(nav: AppNav) {
         if (!hubScrollRestored && merged.isNotEmpty()) {
             snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > 0 }
             val keyIndex = ScrollMemory.hubKey?.let { key ->
-                merged.indexOfFirst { it.sourceUrl + it.echo.id == key }
+                merged.indexOfFirst { hubPostKey(it) == key }
             } ?: -1
             val target = if (keyIndex >= 0) {
                 hubHeaderCount + keyIndex
@@ -628,195 +673,212 @@ fun HubScreen(nav: AppNav) {
                     item { ErrorCard(message = it, onRetry = { scope.launch { load(true, force = true) } }) }
                 }
 
-                // 本站 hero
-                item {
-                    val s = self
-                    Card(shape = MaterialTheme.shapes.extraLargeIncreased) {
+                // 实例横条：本站 + 友链；点卡片筛选下方时间线，外链图标打开站点
+                item(key = "instances") {
+                    Column(Modifier.fillMaxWidth().ech0Enter(index = 1, key = "hub_instances")) {
                         Row(
-                            Modifier.fillMaxWidth().padding(16.dp),
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 4.dp, end = 4.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            HubAvatar(
-                                name = s?.server_name ?: "E",
-                                logo = s?.logo?.let { Ech0Api.resolveUrl(it) },
-                                size = 48.dp
+                            Text(
+                                "实例",
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                color = MaterialTheme.colorScheme.primary
                             )
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    s?.server_name?.takeIf { it.isNotBlank() }
-                                        ?: "我的 Ech0",
-                                    style = MaterialTheme.typography.titleLargeEmphasized
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (missingFriends.isEmpty()) "本站 + ${friends.size} 个友链"
+                                else "本站 + ${friends.size}/${totalInstances} 可达",
+                                style = MaterialTheme.typography.labelSmallEmphasized,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                "点卡片筛选",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            item(key = "self") {
+                                val s = self
+                                InstanceTile(
+                                    name = s?.server_name?.takeIf { it.isNotBlank() } ?: "我的 Ech0",
+                                    host = hostOf(Ech0Api.base()).ifBlank { displayUrl(localUrl) },
+                                    count = s?.total_echos ?: 0L,
+                                    logoUrl = s?.logo?.let { Ech0Api.resolveUrl(it) },
+                                    selected = sourceFilter == localUrl,
+                                    isSelf = true,
+                                    onClick = {
+                                        sourceFilter = if (sourceFilter == localUrl) null else localUrl
+                                    }
                                 )
-                                Spacer(Modifier.height(2.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    val host = hostOf(Ech0Api.base())
-                                    if (host.isNotBlank()) {
-                                        DomainChip(host, accent = true)
-                                    }
-                                    if (!s?.version.isNullOrBlank() && s?.version != "?") {
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            "Ech0 v${s?.version}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
                             }
-                            if (s != null && s.total_echos > 0) {
-                                Text(
-                                    "${s.total_echos} 条",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                            items(friends, key = { it.server_url }) { friend ->
+                                val key = friend.server_url.trimEnd('/')
+                                InstanceTile(
+                                    name = friend.server_name,
+                                    host = hostOf(friend.server_url).ifBlank { displayUrl(key) },
+                                    count = friend.total_echos,
+                                    logoUrl = friend.logo?.let { Ech0Api.resolveUrl(it) },
+                                    selected = sourceFilter == key,
+                                    isSelf = false,
+                                    onClick = {
+                                        sourceFilter = if (sourceFilter == key) null else key
+                                    },
+                                    onOpenSite = {
+                                        runCatching { uriHandler.openUri(friend.server_url) }
+                                    }
                                 )
                             }
                         }
                     }
                 }
 
-                // 友链
-                item {
-                    Text(
-                        "友链实例 · " + if (missingFriends.isEmpty()) {
-                            "${friends.size}"
-                        } else {
-                            "${friends.size} 可达 / $totalInstances 记录"
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp, top = 4.dp)
-                    )
-                }
-                if (!refreshing && friends.isEmpty() && error == null) {
-                    item {
-                        if (knownFriends.isNotEmpty()) {
-                            UnreachableFriendsCard(
-                                missingFriends = missingFriends,
-                                fromServerConfig = missingFromServerConfig,
-                                onRetry = { scope.launch { load(true, force = true) } },
-                                onOpen = { url -> runCatching { uriHandler.openUri(url) } }
-                            )
-                        } else {
-                            Card(shape = MaterialTheme.shapes.largeIncreased) {
-                                Text(
-                                    "还没有友链实例。在 Ech0 Web 端「管理面板 → 扩展」里添加其他 Ech0 站点后，这里会聚合它们的时间线。",
-                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.fillMaxWidth().padding(14.dp)
+                if (showInstanceNotice) {
+                    item(key = "instance_notice") {
+                        if (friends.isEmpty()) {
+                            if (knownFriends.isNotEmpty()) {
+                                UnreachableFriendsCard(
+                                    missingFriends = missingFriends,
+                                    fromServerConfig = missingFromServerConfig,
+                                    onRetry = { scope.launch { load(true, force = true) } },
+                                    onOpen = { url -> runCatching { uriHandler.openUri(url) } }
                                 )
+                            } else {
+                                Card(
+                                    shape = MaterialTheme.shapes.largeIncreased,
+                                    colors = ech0CardColors(),
+                                    border = ech0CardBorder()
+                                ) {
+                                    Text(
+                                        "还没有友链实例。在 Ech0 Web 端「管理面板 → 扩展」里添加其他 Ech0 站点后，这里会聚合它们的时间线。",
+                                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.fillMaxWidth().padding(14.dp)
+                                    )
+                                }
                             }
-                        }
-                    }
-                }
-                if (!refreshing && friends.isNotEmpty() && missingFriends.isNotEmpty()) {
-                    item {
-                        Card(shape = MaterialTheme.shapes.largeIncreased) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                        } else {
+                            Card(
+                                shape = MaterialTheme.shapes.largeIncreased,
+                                colors = ech0CardColors(),
+                                border = ech0CardBorder()
                             ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        "${missingFriends.size} 个实例这次没有返回",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        missingFriends.joinToString("、") { friend ->
-                                            displayUrl(friend.server_url).ifBlank { friend.server_name }
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                TextButton(onClick = { scope.launch { load(true, force = true) } }) {
-                                    Text("重试")
+                                Row(
+                                    Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            "${missingFriends.size} 个实例这次没有返回",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            missingFriends.joinToString("、") { friend ->
+                                                displayUrl(friend.server_url).ifBlank { friend.server_name }
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    TextButton(onClick = { scope.launch { load(true, force = true) } }) {
+                                        Text("重试")
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                items(friends, key = { it.server_url }) { friend ->
-                    Card(
-                        onClick = {
-                            runCatching { uriHandler.openUri(friend.server_url) }
-                        },
-                        shape = MaterialTheme.shapes.largeIncreased
-                    ) {
-                        ListItem(
-                            headlineContent = { Text(friend.server_name) },
-                            supportingContent = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    DomainChip(hostOf(friend.server_url))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        "@${friend.sys_username}",
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
-                            },
-                            leadingContent = {
-                                HubAvatar(
-                                    friend.server_name,
-                                    friend.logo?.let { Ech0Api.resolveUrl(it) },
-                                    40.dp
-                                )
-                            },
-                            trailingContent = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (friend.total_echos > 0) {
-                                        Text(
-                                            "${friend.total_echos} 条",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Spacer(Modifier.width(4.dp))
-                                    }
-                                    Icon(
-                                        Icons.Filled.OpenInNew,
-                                        contentDescription = "在浏览器打开",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                        )
-                    }
-                }
 
-                // 聚合时间线
-                item {
-                    Text(
-                        "聚合时间线",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp, top = 8.dp)
-                    )
+                // 聚合时间线标题 + 当前来源筛选
+                item(key = "timeline_header") {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .ech0Enter(index = 2, key = "hub_timeline_header")
+                            .padding(start = 4.dp, end = 4.dp, top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "聚合时间线",
+                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Ech0AnimatedText(
+                            text = if (sourceFilter == null) "${visibleMerged.size} 条"
+                            else "只看 $activeSourceName · ${visibleMerged.size} 条",
+                            style = MaterialTheme.typography.labelSmallEmphasized,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (sourceFilter != null) {
+                            TextButton(
+                                onClick = { sourceFilter = null },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                    horizontal = 8.dp,
+                                    vertical = 0.dp
+                                )
+                            ) {
+                                Text("查看全部", style = MaterialTheme.typography.labelSmallEmphasized)
+                            }
+                        }
+                    }
                 }
                 if (refreshing && merged.isEmpty()) {
-                    item {
-                        Text(
-                            "聚合中…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(8.dp)
-                        )
-                    }
-                } else if (merged.isEmpty() && error == null) {
-                    item {
-                        Card(shape = MaterialTheme.shapes.largeIncreased) {
+                    item(key = "hub_loading") {
+                        Row(
+                            Modifier.padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Ech0Loading(size = 20.dp, contained = true)
                             Text(
-                                "暂无内容",
+                                "聚合中…",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(14.dp)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
+                } else if (visibleMerged.isEmpty() && error == null) {
+                    item(key = "hub_empty") {
+                        Card(
+                            shape = MaterialTheme.shapes.largeIncreased,
+                            colors = ech0CardColors(),
+                            border = ech0CardBorder()
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                                Text(
+                                    if (sourceFilter != null) {
+                                        "「$activeSourceName」还没有加载到说说；下拉刷新或查看全部来源"
+                                    } else {
+                                        "暂无内容"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (sourceFilter != null) {
+                                    Spacer(Modifier.height(2.dp))
+                                    TextButton(
+                                        onClick = { sourceFilter = null },
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                            horizontal = 0.dp,
+                                            vertical = 0.dp
+                                        )
+                                    ) {
+                                        Text("查看全部", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-                items(merged, key = { it.sourceUrl + it.echo.id }) { post ->
+                items(visibleMerged, key = { hubPostKey(it) }) { post ->
                     val base = Ech0Api.base().trimEnd('/')
                     val isLocal = post.sourceUrl.trimEnd('/') == base ||
                         (post.sourceUrl.isBlank() && post.source == self?.server_name)
@@ -835,125 +897,33 @@ fun HubScreen(nav: AppNav) {
                             nav.openRemoteDetail(post.sourceUrl, post.echo.id)
                         }
                     }
-                    val sharedCard = Modifier.echoSharedBounds(
-                        if (isLocal) echoCardKey(post.echo)
-                        else echoRemoteCardKey(post.sourceUrl, post.echo)
-                    )
-                    val mediaBase = post.sourceUrl.ifBlank { base }
-                    val imageKeys = remember(post.echo.id, mediaBase) {
-                        echoImageKeys(post.echo, mediaBase)
-                    }
-                    Card(
-                        modifier = sharedCard,
-                        shape = MaterialTheme.shapes.largeIncreased
-                    ) {
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable(onClick = openPost)
-                                .padding(14.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                HubAvatar(
-                                    name = post.echo.username.ifBlank { post.source },
-                                    logo = postLogo?.let {
-                                        Ech0Api.resolveUrlWithBase(post.sourceUrl.ifBlank { base }, it)
-                                    },
-                                    size = 40.dp
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column(
-                                    Modifier.weight(1f).height(40.dp),
-                                    verticalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        SourceChip(post.source, isLocal)
-                                        if (post.echo.username.isNotBlank()) {
-                                            Spacer(Modifier.width(5.dp))
-                                            Text(
-                                                "@${post.echo.username}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            Spacer(Modifier.width(2.dp))
-                                            Icon(
-                                                Icons.Filled.Verified,
-                                                contentDescription = "已认证实例",
-                                                tint = Color(0xFF1DA1F2),
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                        }
-                                    }
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        formatTime(post.echo.created_at),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Spacer(Modifier.width(4.dp))
-                                Icon(
-                                    Icons.Filled.OpenInNew,
-                                    contentDescription = "查看详情",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                            if (post.echo.content.isNotBlank()) {
-                                Spacer(Modifier.height(6.dp))
-                                MarkdownText(
-                                    markdown = post.echo.content,
-                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
-                                    baseUrl = post.sourceUrl.ifBlank { base },
-                                    collapsible = true
-                                )
-                            }
-                            if (post.echo.tags.isNotEmpty()) {
-                                Spacer(Modifier.height(8.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    post.echo.tags.take(4).forEach { tag ->
-                                        TagChip(tag.name)
-                                    }
-                                }
-                            }
-                            if (post.echo.extension != null || post.echo.content.contains("http")) {
-                                Spacer(Modifier.height(8.dp))
-                                EchoExtensionCard(
-                                    post.echo,
-                                    metingSourceBase = post.sourceUrl.trimEnd('/')
-                                        .takeIf { it.isNotBlank() && it != base }
-                                )
-                            }
-                            HubMediaPreview(
-                                post.echo,
-                                baseUrl = mediaBase,
-                                imageModifier = { i ->
-                                    imageKeys.getOrNull(i)?.let { key ->
-                                        Modifier.echoSharedElement(key, viewportClip = false)
-                                    } ?: Modifier
-                                },
-                                onImageClick = { index, origins ->
-                                    ImageViewerBus.open(
-                                        urls = imageUrlsOf(post.echo.echo_files, mediaBase),
-                                        initialIndex = index,
-                                        keys = imageKeys,
-                                        origins = origins,
-                                        aspects = echoImageAspects(post.echo)
-                                    )
-                                }
+                    val openComments: () -> Unit = {
+                        if (isLocal) {
+                            saveHubPosition()
+                            CommentFocusBus.request("local:${post.echo.id}")
+                            nav.openDetail(post.echo.id)
+                        } else if (post.sourceUrl.isNotBlank()) {
+                            saveHubPosition()
+                            CommentFocusBus.request(
+                                "remote:${post.sourceUrl.trimEnd('/')}:${post.echo.id}"
                             )
-                            Spacer(Modifier.height(6.dp))
-                            HubPostActions(
-                                echo = post.echo,
-                                isLocal = isLocal,
-                                sourceUrl = post.sourceUrl,
-                                onOpen = openPost
-                            )
+                            nav.openRemoteDetail(post.sourceUrl, post.echo.id)
+                        } else {
+                            openPost()
                         }
                     }
+                    val mediaBase = post.sourceUrl.ifBlank { base }
+                    val postLogoUrl = postLogo?.let {
+                        Ech0Api.resolveUrlWithBase(mediaBase, it)
+                    }
+                    HubPostCard(
+                        post = post,
+                        base = base,
+                        isLocal = isLocal,
+                        postLogoUrl = postLogoUrl,
+                        onOpen = openPost,
+                        onComment = openComments
+                    )
                 }
                 if (loadingMore) {
                     item {
@@ -972,14 +942,15 @@ fun HubScreen(nav: AppNav) {
                         )
                     }
                 }
-                if (endReached && merged.isNotEmpty()) {
+                if (endReached && visibleMerged.isNotEmpty()) {
                     item {
                         Box(
                             Modifier.fillMaxWidth().padding(12.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                "— 到底了 · 共 ${merged.size} 条 —",
+                                if (sourceFilter == null) "— 到底了 · 共 ${visibleMerged.size} 条 —"
+                                else "— 只看 $activeSourceName · 共 ${visibleMerged.size} 条 —",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -995,11 +966,21 @@ fun HubScreen(nav: AppNav) {
         val reduceMotion = LocalReduceMotion.current
         AnimatedVisibility(
             visible = compactTopBar,
-            enter = if (reduceMotion) fadeIn(tween(0)) else fadeIn(tween(180)),
-            exit = fadeOut(tween(if (reduceMotion) 0 else 120)),
+            enter = if (reduceMotion) fadeIn(tween(0)) else fadeIn(tween(180)) + slideInVertically(
+                animationSpec = tween(220),
+                initialOffsetY = { -it / 2 }
+            ),
+            exit = if (reduceMotion) fadeOut(tween(0)) else fadeOut(tween(120)) + slideOutVertically(
+                animationSpec = tween(140),
+                targetOffsetY = { -it / 2 }
+            ),
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             HubCompactTopBar(
+                scrimBrush = compactBarScrimBrush(
+                    storeState.backgroundStyle,
+                    storeState.backgroundImage
+                ),
                 refreshing = refreshing,
                 onMonth = { showMonthPanel = true },
                 onRefresh = { scope.launch { load(true, force = true) } }
@@ -1007,24 +988,26 @@ fun HubScreen(nav: AppNav) {
         }
     }
 
-    val hubVisibleMonth = merged.getOrNull(
+    val hubVisibleMonth = visibleMerged.getOrNull(
         (listState.firstVisibleItemIndex - hubHeaderCount).coerceAtLeast(0)
     )?.let { monthOf(it.echo.created_at) }
 
     if (showMonthPanel) {
         MonthSidePanel(
-            months = monthsOf(merged.map { it.echo.created_at }),
+            months = monthsOf(visibleMerged.map { it.echo.created_at }),
             selected = hubVisibleMonth,
             onPick = { month ->
                 showMonthPanel = false
                 scope.launch {
-                    var index = merged.indexOfFirst { monthOf(it.echo.created_at) == month }
+                    var filtered = filterPosts(merged.toList())
+                    var index = filtered.indexOfFirst { monthOf(it.echo.created_at) == month }
                     var attempts = 0
                     while (index < 0 && !endReached && loadMoreError == null && attempts < 12) {
                         val before = merged.size
                         load(false)
                         attempts++
-                        index = merged.indexOfFirst { monthOf(it.echo.created_at) == month }
+                        filtered = filterPosts(merged.toList())
+                        index = filtered.indexOfFirst { monthOf(it.echo.created_at) == month }
                         if (merged.size == before && endReached) break
                     }
                     if (index < 0) {
@@ -1042,407 +1025,6 @@ fun HubScreen(nav: AppNav) {
             loadingMore = loadingMore,
             endReached = endReached,
             onDismiss = { showMonthPanel = false }
-        )
-    }
-}
-
-@Composable
-private fun HubPostActions(
-    echo: Echo,
-    isLocal: Boolean,
-    sourceUrl: String,
-    onOpen: () -> Unit
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val reduceMotion = LocalReduceMotion.current
-    val likeKey = remember(isLocal, sourceUrl, echo.id) {
-        if (isLocal) echo.id else LikeController.remoteKey(sourceUrl, echo.id)
-    }
-    // 从详情页返回时已经点过赞：以 store 为准，避免友链卡片还显示未赞
-    val likedInStore = likeKey in Ech0Store.current.likedIds
-    var likedOverride by remember(likeKey) { mutableStateOf(false) }
-    val liked = likedOverride || likedInStore
-    var likeBusy by remember(likeKey) { mutableStateOf(false) }
-    var likeAnim by remember(likeKey) { mutableStateOf(false) }
-    LaunchedEffect(likeKey, echo.fav_count) {
-        LikeController.sync(likeKey, echo.fav_count)
-    }
-    val likeCount = LikeController.count(likeKey, echo.fav_count)
-    val likeScale by animateFloatAsState(
-        targetValue = if (likeAnim && !reduceMotion) 1.35f else 1f,
-        animationSpec = if (reduceMotion) snap() else MaterialTheme.motionScheme.fastSpatialSpec(),
-        label = "hubLike"
-    )
-    val shareUrl = "${if (isLocal) Ech0Api.base() else sourceUrl.trimEnd('/')}/echo/${echo.id}"
-
-    LaunchedEffect(likeAnim) {
-        if (likeAnim) {
-            kotlinx.coroutines.delay(220)
-            likeAnim = false
-        }
-    }
-
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        FilledIconToggleButton(
-            checked = liked,
-            enabled = !likeBusy,
-            onCheckedChange = { next ->
-                if (likeBusy) return@FilledIconToggleButton
-                if (!next) {
-                    AppMessages.show("已赞过 · 服务端不支持取消点赞")
-                    return@FilledIconToggleButton
-                }
-                likeBusy = true
-                likeAnim = true
-                likedOverride = true
-                scope.launch {
-                    val result = if (isLocal) {
-                        LikeController.like(echo.id, echo.fav_count)
-                    } else {
-                        LikeController.likeRemote(sourceUrl, echo.id, echo.fav_count)
-                    }
-                    if (result.isFailure) {
-                        likedOverride = false
-                        AppMessages.show(
-                            result.exceptionOrNull()?.userMessage() ?: "点赞失败，请稍后重试"
-                        )
-                    }
-                    likeBusy = false
-                }
-            }
-        ) {
-            Icon(
-                if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                contentDescription = if (liked) "已点赞" else "点赞",
-                modifier = Modifier.graphicsLayer {
-                    scaleX = likeScale
-                    scaleY = likeScale
-                }
-            )
-        }
-        Spacer(Modifier.width(4.dp))
-        Text(
-            "$likeCount",
-            style = MaterialTheme.typography.labelLarge,
-            color = if (liked) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.weight(1f))
-        IconButton(onClick = onOpen) {
-            Icon(
-                Icons.Filled.ModeComment, contentDescription = "评论",
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        IconButton(onClick = {
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, echo.content.take(120) + "\n\n来自 $shareUrl")
-            }
-            context.startActivity(Intent.createChooser(intent, "分享说说"))
-        }) {
-            Icon(
-                Icons.Filled.Share, contentDescription = "分享",
-                modifier = Modifier.size(20.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun HubHeroHeader(
-    countLabel: String,
-    refreshing: Boolean,
-    onMonth: () -> Unit,
-    onRefresh: () -> Unit
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            modifier = Modifier.size(44.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    Icons.Filled.Link,
-                    contentDescription = null,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                "友链",
-                style = MaterialTheme.typography.headlineSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                countLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        HubActions(
-            refreshing = refreshing,
-            onMonth = onMonth,
-            onRefresh = onRefresh
-        )
-    }
-}
-
-@Composable
-private fun UnreachableFriendsCard(
-    missingFriends: List<ConnectInfo>,
-    fromServerConfig: Boolean,
-    onRetry: () -> Unit,
-    onOpen: (String) -> Unit
-) {
-    Card(shape = MaterialTheme.shapes.largeIncreased) {
-        Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp)) {
-            Text("当前没有可达的友链实例", style = MaterialTheme.typography.titleSmall)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                if (fromServerConfig) {
-                    "服务器配置了 ${missingFriends.size} 个 Connect 实例，这次没有返回任何一个可达实例。通常是对方站点暂时无法访问。"
-                } else {
-                    "上次成功获取到 ${missingFriends.size} 个实例，这次服务器返回 0 个。可能是对方站点暂时无法访问，也可能已从 Web 端移除。"
-                },
-                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(8.dp))
-            missingFriends.take(8).forEach { friend ->
-                val url = friend.server_url.trimEnd('/')
-                val label = displayUrl(url).ifBlank { url }
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            friend.server_name.ifBlank { label },
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        if (friend.server_name.isNotBlank() && friend.server_name != label) {
-                            Text(
-                                label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Text(
-                        "未返回",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                    if (url.isNotBlank()) {
-                        IconButton(onClick = { onOpen(url) }, modifier = Modifier.size(36.dp)) {
-                            Icon(
-                                Icons.Filled.OpenInNew,
-                                contentDescription = "在浏览器打开",
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-            if (missingFriends.size > 8) {
-                Text(
-                    "等 ${missingFriends.size} 个实例",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onRetry) { Text("重新检测") }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HubActions(
-    refreshing: Boolean,
-    onMonth: () -> Unit,
-    onRefresh: () -> Unit
-) {
-    Ech0TopPill(color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f)) {
-        Row(
-            Modifier.padding(horizontal = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onMonth, modifier = Modifier.size(40.dp)) {
-                Icon(
-                    Icons.Filled.CalendarMonth,
-                    contentDescription = "按月查看",
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            RefreshIconButton(
-                refreshing = refreshing,
-                modifier = Modifier.size(40.dp),
-                onClick = onRefresh
-            )
-        }
-    }
-}
-
-@Composable
-private fun HubCompactTopBar(
-    refreshing: Boolean,
-    onMonth: () -> Unit,
-    onRefresh: () -> Unit
-) {
-    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    Box(Modifier.fillMaxWidth().height(statusTop + 72.dp)) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = ContentPadding,
-                    end = 8.dp,
-                    top = statusTop + 2.dp,
-                    bottom = 4.dp
-                ),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Ech0TopPill(
-                modifier = Modifier.widthIn(max = 240.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.9f)
-            ) {
-                Row(
-                    Modifier.padding(start = 8.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(24.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Filled.Link,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "友链",
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            HubActions(
-                refreshing = refreshing,
-                onMonth = onMonth,
-                onRefresh = onRefresh
-            )
-        }
-    }
-}
-
-@Composable
-private fun SourceChip(source: String, local: Boolean) {
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = if (local) MaterialTheme.colorScheme.secondaryContainer
-        else MaterialTheme.colorScheme.tertiaryContainer,
-        modifier = Modifier.widthIn(max = 180.dp)
-    ) {
-        Text(
-            source.ifBlank { "未知来源" },
-            style = MaterialTheme.typography.labelSmall,
-            color = if (local) MaterialTheme.colorScheme.onSecondaryContainer
-            else MaterialTheme.colorScheme.onTertiaryContainer,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-        )
-    }
-}
-
-@Composable
-private fun HubMediaPreview(
-    echo: Echo,
-    baseUrl: String,
-    imageModifier: @Composable (Int) -> Modifier = { Modifier },
-    onImageClick: (Int, List<Rect?>) -> Unit = { _, _ -> }
-) {
-    if (echo.echo_files.isEmpty()) return
-    Spacer(Modifier.height(8.dp))
-    MediaGrid(
-        files = echo.echo_files,
-        layout = echo.layout,
-        baseUrl = baseUrl,
-        imageModifier = imageModifier,
-        onImageClick = onImageClick
-    )
-}
-
-@Composable
-private fun DomainChip(host: String, accent: Boolean = false) {
-    if (host.isBlank()) return
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = if (accent) MaterialTheme.colorScheme.secondaryContainer
-        else MaterialTheme.colorScheme.tertiaryContainer,
-        modifier = Modifier.widthIn(max = 180.dp)
-    ) {
-        Text(
-            host,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (accent) MaterialTheme.colorScheme.onSecondaryContainer
-            else MaterialTheme.colorScheme.onTertiaryContainer,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-        )
-    }
-}
-
-@Composable
-private fun HubAvatar(name: String, logo: String?, size: androidx.compose.ui.unit.Dp) {
-    if (!logo.isNullOrBlank() && top.saltfish.ech0.data.net.NetworkPolicy.canLoadAvatars()) {
-        AsyncImage(
-            model = logo,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.size(size).clip(CircleShape)
-        )
-        return
-    }
-    Box(
-        Modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primaryContainer),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            name.trim().take(1).uppercase(),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
-            fontSize = (size.value * 0.45f).sp
         )
     }
 }

@@ -10,7 +10,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=white)
 ![Min SDK](https://img.shields.io/badge/minSdk-29-blue)
-![Version](https://img.shields.io/badge/release-v0.7.5-orange)
+![Version](https://img.shields.io/badge/release-v0.8.0-orange)
 ![Size](https://img.shields.io/badge/APK-5.2%20MB-2ea44f)
 ![Material](https://img.shields.io/badge/Material%203-Expressive-00796B?logo=materialdesign&logoColor=white)
 ![License](https://img.shields.io/badge/License-AGPL--3.0-blue)
@@ -69,7 +69,7 @@
 - Markdown 渲染：标题、粗斜、删除线、行内代码、链接、话题、提及、引用、列表；长文默认折叠。
 - 图片布局按文件宽高比渲染；正文 Markdown 图片可直接显示、缩放。
 - 详情页先显示缓存，再后台刷新；断网也能看已打开过的正文、图片和评论。
-- 点赞单向（服务端无 unlike），列表页 / 详情页共用同一份计数与已赞状态。
+- 点赞：旧版实例单向点赞（服务端无 unlike）；Ech0 v6 起自动切换 reactions，支持取消点赞，列表页 / 详情页 / 友链共用同一份计数与已赞状态。
 - 长按删帖、编辑说说、复制链接、系统分享。
 
 ### 💬 互动
@@ -106,19 +106,19 @@
 
 | 指标 | 数据 |
 |---|---|
-| 发布版本 | 0.7.5（15 个公开版本） |
-| 代码规模 | 33 个 Kotlin 文件 · 约 12,000 行 |
+| 发布版本 | 0.8.0（17 个公开版本） |
+| 代码规模 | 90 个 Kotlin 文件 · 约 28,000 行 |
 | 客户端 API | 40+ 个方法，覆盖内容 / 互动 / 认证 / 上传 / 友链 |
 | 扩展卡 | 6 种 |
 | 图片布局 | 6 种，单帖最多 9 图 |
-| Release APK | 约 5.0 MB |
+| Release APK | 约 5.2 MB |
 | 最低系统 | Android 10（minSdk 29） |
 
 ## 📥 下载
 
 从 [Releases](https://github.com/salt-fishes/Ech0-Mobile/releases) 下载最新 APK（Android 10+）。
 
-- 当前版本：`0.7.5`
+- 当前版本：`0.8.0`
 - 覆盖安装旧版本会保留数据，但必须使用同一张 release 签名
 - 版本检查仓库：`salt-fishes/Ech0-Mobile`，入口在「关于 → 检查更新」
 
@@ -139,7 +139,7 @@ cp keystore.properties.example keystore.properties  # 并填入自己的 keystor
 ## 📖 使用
 
 1. 首次进入按引导连接你的 Ech0 实例（如 `https://echo.example.com`）
-2. 「我的 → 登录」管理员账号后即可发布（或「设置 → 高级」粘贴 Access Token）
+2. 「我的 → 登录」Ech0 账号后即可发布（旧版实例仅管理员可发布，Ech0 v6 起普通成员也可发布；也可在「设置 → 高级」粘贴 Access Token）
 3. 桌面长按图标「写一条」、系统分享文字 / 图片均可直达编辑器
 4. 想检查客户端新版本：「我的 → 关于 → 检查更新」
 

@@ -8,10 +8,12 @@ import kotlinx.coroutines.async
 import top.saltfish.ech0.data.ConnectInfo
 import top.saltfish.ech0.data.ConnectedSite
 import top.saltfish.ech0.data.Ech0Api
+import top.saltfish.ech0.data.Ech0Store
 import top.saltfish.ech0.data.Hello
 import top.saltfish.ech0.data.SiteSettings
 import top.saltfish.ech0.data.Tag
 import top.saltfish.ech0.data.User
+import top.saltfish.ech0.data.rememberRemoteServerVersion
 
 /**
  * 站点级公共数据缓存：同一实例/账号下只请求一份。
@@ -39,13 +41,29 @@ object SiteStore {
         settingsCache.get(force) { Ech0Api.settings() }
 
     suspend fun hello(force: Boolean = false): Hello =
-        helloCache.get(force) { Ech0Api.hello() }
+        helloCache.get(force) {
+            Ech0Api.hello().also { hello ->
+                if (hello.version.isNotBlank()) Ech0Store.setServerVersion(hello.version)
+            }
+        }
 
     suspend fun self(force: Boolean = false): ConnectInfo =
-        selfCache.get(force) { Ech0Api.connectSelf() }
+        selfCache.get(force) {
+            Ech0Api.connectSelf().also { info ->
+                if (info.version.isNotBlank()) Ech0Store.setServerVersion(info.version)
+            }
+        }
 
     suspend fun connects(force: Boolean = false): List<ConnectInfo> =
-        connectsCache.get(force) { Ech0Api.connectsInfo() }
+        connectsCache.get(force) {
+            Ech0Api.connectsInfo().also { list ->
+                list.forEach { info ->
+                    if (info.server_url.isNotBlank() && info.version.isNotBlank()) {
+                        rememberRemoteServerVersion(info.server_url, info.version)
+                    }
+                }
+            }
+        }
 
     suspend fun connectList(force: Boolean = false): List<ConnectedSite> =
         connectListCache.get(force) { Ech0Api.connectList() }

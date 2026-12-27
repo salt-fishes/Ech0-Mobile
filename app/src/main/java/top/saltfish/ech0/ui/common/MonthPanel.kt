@@ -216,10 +216,7 @@ fun MonthSidePanel(
                                     modifier = Modifier.padding(top = 8.dp, bottom = 12.dp)
                                 ) {
                                     if (loadingMore) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(14.dp),
-                                            strokeWidth = 2.dp
-                                        )
+                                        Ech0Loading(size = 18.dp, contained = true)
                                         Spacer(Modifier.width(4.dp))
                                     }
                                     Text(

@@ -122,6 +122,9 @@ import top.saltfish.ech0.data.AppRelease
 import top.saltfish.ech0.data.DefaultGitHubRepo
 import top.saltfish.ech0.data.Ech0Api
 import top.saltfish.ech0.data.Ech0Store
+import top.saltfish.ech0.data.canPublishEcho
+import top.saltfish.ech0.data.isLoggedIn
+import top.saltfish.ech0.data.serverCapsForVersion
 import top.saltfish.ech0.data.Tag
 import top.saltfish.ech0.data.UpdateChecker
 import top.saltfish.ech0.data.isCancellationLike
@@ -130,7 +133,11 @@ import top.saltfish.ech0.data.repo.SiteStore
 import top.saltfish.ech0.ui.common.AppBackground
 import top.saltfish.ech0.ui.common.AppMessages
 import top.saltfish.ech0.ui.common.ContentPadding
+import top.saltfish.ech0.ui.common.Ech0Dialog
 import top.saltfish.ech0.ui.common.Ech0Theme
+import top.saltfish.ech0.ui.common.ExportImageHost
+import top.saltfish.ech0.ui.common.ech0CardBorder
+import top.saltfish.ech0.ui.common.ech0CardColors
 import top.saltfish.ech0.ui.common.ImageViewerHost
 import top.saltfish.ech0.ui.common.LaunchSession
 import top.saltfish.ech0.ui.common.LocalReduceMotion
@@ -141,52 +148,16 @@ import top.saltfish.ech0.ui.common.PublishProgress
 import top.saltfish.ech0.ui.common.PublishProgressState
 import top.saltfish.ech0.ui.common.WebScreen
 import top.saltfish.ech0.data.userMessage
-import top.saltfish.ech0.ui.composer.ComposerBus
+import top.saltfish.ech0.ui.events.ComposerBus
 import top.saltfish.ech0.ui.composer.ComposerSheet
 import top.saltfish.ech0.ui.detail.DetailScreen
-import top.saltfish.ech0.ui.timeline.TimelineTagBus
+import top.saltfish.ech0.ui.events.TimelineTagBus
 import top.saltfish.ech0.ui.discover.DiscoverScreen
 import top.saltfish.ech0.ui.hub.HubScreen
 import top.saltfish.ech0.ui.me.AppReleaseSheet
 import top.saltfish.ech0.ui.me.MeScreen
+import top.saltfish.ech0.ui.setup.SetupScreen
 import top.saltfish.ech0.ui.timeline.TimelineScreen
-
-/** 覆盖层页面（导航栏隐藏，独立返回） */
-sealed interface Overlay {
-    data class Detail(val echoId: String) : Overlay
-    data class RemoteDetail(val sourceUrl: String, val echoId: String) : Overlay
-    data object Login : Overlay
-    data object Setup : Overlay
-    data object Settings : Overlay
-    data object AccountSettings : Overlay
-    data object Zen : Overlay
-    data object About : Overlay
-    data object Drafts : Overlay
-    data object Queue : Overlay
-    data class Web(val url: String) : Overlay
-}
-
-class AppNav(
-    val openDetail: (String) -> Unit,
-    val openRemoteDetail: (String, String) -> Unit,
-    val openLogin: () -> Unit,
-    val openSetup: () -> Unit,
-    val openSettings: () -> Unit,
-    val openAccountSettings: () -> Unit,
-    val openZen: () -> Unit,
-    val openAbout: () -> Unit,
-    val openDrafts: () -> Unit,
-    val openQueue: () -> Unit,
-    /** 从发现页标签跳到时间线并筛选 */
-    val openTag: (Tag) -> Unit,
-    /** 带闸门的发布入口：未配置→连接引导；未登录→登录；管理员→编辑器 */
-    val openComposer: () -> Unit
-)
-
-/** 站点品牌信息（logo），供时间线页头使用 */
-object Branding {
-    var logoUrl by androidx.compose.runtime.mutableStateOf<String?>(null)
-}
 
 @Composable
 fun Ech0AppRoot(sharedInitial: SharePayload, composeRequest: Int = 0) {
@@ -273,12 +244,15 @@ fun Ech0AppRoot(sharedInitial: SharePayload, composeRequest: Int = 0) {
             var setupShownThisSession by remember { mutableStateOf(false) }
             var pendingShare by remember { mutableStateOf(SharePayload()) }
             var showLoginPrompt by remember { mutableStateOf(false) }
+            var pendingComposeAfterLogin by remember { mutableStateOf(false) }
             var handledComposeRequest by remember { mutableIntStateOf(0) }
 
             // 预取站点名称 / logo（失败静默回落缓存与应用图标）；用户信息在 Ech0App 启动时同步一次
             LaunchedEffect(state.baseUrl) {
                 Branding.logoUrl = null
                 if (state.baseUrl.isNotBlank()) {
+                    // 刷新服务端版本，确保协议/权限自动适配到当前实例
+                    runCatching { SiteStore.hello() }
                     runCatching {
                         val settings = SiteStore.settings()
                         Ech0Store.setServerName(settings.site_title.ifBlank { settings.server_name })
@@ -320,7 +294,10 @@ fun Ech0AppRoot(sharedInitial: SharePayload, composeRequest: Int = 0) {
                         setupShownThisSession = true
                         overlay = Overlay.Setup
                     }
-                    !state.isAdmin -> showLoginPrompt = true
+                    !canPublishEcho(state) -> {
+                        pendingComposeAfterLogin = true
+                        showLoginPrompt = true
+                    }
                     !composerOpen -> {
                         composerEditing = false
                         composerSeed++
@@ -352,9 +329,13 @@ fun Ech0AppRoot(sharedInitial: SharePayload, composeRequest: Int = 0) {
                         tab = 0
                     },
                     openComposer = {
+                        val currentState = Ech0Store.current
                         when {
-                            state.baseUrl.isBlank() -> overlay = Overlay.Setup
-                            state.username.isBlank() -> overlay = Overlay.Login
+                            currentState.baseUrl.isBlank() -> overlay = Overlay.Setup
+                            !canPublishEcho(currentState) -> {
+                                pendingComposeAfterLogin = true
+                                showLoginPrompt = true
+                            }
                             else -> {
                                 composerEditing = false
                                 composerSeed++
@@ -392,13 +373,16 @@ fun Ech0AppRoot(sharedInitial: SharePayload, composeRequest: Int = 0) {
             }
 
             CompositionLocalProvider(LocalUriHandler provides appUriHandler) {
-            // 系统返回：先关抽屉/覆盖页，避免直接退出应用
-            BackHandler(enabled = overlay != null || composerOpen) {
+            // 系统返回：先关抽屉/覆盖页；非首页 Tab 先回首页；首页再返回才退出
+            BackHandler(enabled = overlay != null || composerOpen || tab != 0) {
                 when {
                     composerOpen -> {
                         composerOpen = false
                         composerEditing = false
                         ComposerBus.editEcho = null
+                    }
+                    overlay == null && tab != 0 -> {
+                        tab = 0
                     }
                     else -> {
                         when {
@@ -494,9 +478,13 @@ fun Ech0AppRoot(sharedInitial: SharePayload, composeRequest: Int = 0) {
                             selectedTab = tab,
                             onSelect = { tab = it },
                             onPublish = {
+                                val currentState = Ech0Store.current
                                 when {
-                                    state.baseUrl.isBlank() -> overlay = Overlay.Setup
-                                    !state.isAdmin -> showLoginPrompt = true
+                                    currentState.baseUrl.isBlank() -> overlay = Overlay.Setup
+                                    !canPublishEcho(currentState) -> {
+                                        pendingComposeAfterLogin = true
+                                        showLoginPrompt = true
+                                    }
                                     else -> {
                                         composerSeed++
                                         composerOpen = true
@@ -530,7 +518,18 @@ fun Ech0AppRoot(sharedInitial: SharePayload, composeRequest: Int = 0) {
                     onClose = { overlay = null }
                 )
                 Overlay.Login -> top.saltfish.ech0.ui.me.LoginScreen(
-                    onClose = { overlay = null }
+                    onClose = {
+                        overlay = null
+                        pendingComposeAfterLogin = false
+                    },
+                    onLoggedIn = {
+                        if (pendingComposeAfterLogin) {
+                            pendingComposeAfterLogin = false
+                            composerEditing = false
+                            composerSeed++
+                            composerOpen = true
+                        }
+                    }
                 )
                 Overlay.Setup -> SetupScreen(
                     onClose = { overlay = null },
@@ -559,7 +558,7 @@ fun Ech0AppRoot(sharedInitial: SharePayload, composeRequest: Int = 0) {
                 Overlay.Drafts -> top.saltfish.ech0.ui.me.DraftsScreen(
                     onClose = { overlay = null },
                     onEdit = { draft ->
-                        top.saltfish.ech0.ui.composer.ComposerBus.restoreDraft = draft
+                        ComposerBus.restoreDraft = draft
                         overlay = null
                         composerEditing = false
                         composerSeed++
@@ -621,6 +620,10 @@ fun Ech0AppRoot(sharedInitial: SharePayload, composeRequest: Int = 0) {
                             if (composerEditing) {
                                 composerEditing = false
                                 overlay = if (zenDetailReturn) Overlay.Zen else null
+                            } else {
+                                // 新发布：回到首页并滚到顶部，直接看到刚发的说说
+                                tab = 0
+                                ContentBus.requestFeedScrollTop()
                             }
                         }
                     )
@@ -635,23 +638,34 @@ fun Ech0AppRoot(sharedInitial: SharePayload, composeRequest: Int = 0) {
             )
 
             ImageViewerHost()
+            ExportImageHost()
 
-            // 未登录点发布：弹窗引导
+            // 未登录 / 无发布权限点发布：弹窗引导（文案按服务端版本与角色区分）
             if (showLoginPrompt) {
-                AlertDialog(
-                    onDismissRequest = { showLoginPrompt = false },
-                    icon = { Icon(Icons.Filled.Lock, contentDescription = null) },
-                    title = { Text("登录后发布") },
-                    text = { Text("登录管理员账号后即可发表说说") },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            showLoginPrompt = false
-                            overlay = Overlay.Login
-                        }) { Text("去登录") }
+                val currentState = Ech0Store.current
+                val caps = serverCapsForVersion(currentState.serverVersion)
+                val legacyNonAdmin = !caps.memberPublish && isLoggedIn(currentState) && !currentState.isAdmin
+                val dismissLoginPrompt = {
+                    showLoginPrompt = false
+                    pendingComposeAfterLogin = false
+                }
+                Ech0Dialog(
+                    onDismissRequest = dismissLoginPrompt,
+                    icon = Icons.Filled.Lock,
+                    title = if (legacyNonAdmin) "需要管理员账号" else "登录后发布",
+                    text = when {
+                        legacyNonAdmin -> "当前实例仅管理员可发布，请切换管理员账号"
+                        caps.memberPublish -> "登录 Ech0 账号后即可发布说说"
+                        else -> "登录管理员账号后即可发表说说"
                     },
-                    dismissButton = {
-                        TextButton(onClick = { showLoginPrompt = false }) { Text("取消") }
-                    }
+                    confirmText = if (legacyNonAdmin) "切换账号" else "去登录",
+                    onConfirm = {
+                        showLoginPrompt = false
+                        pendingComposeAfterLogin = true
+                        overlay = Overlay.Login
+                    },
+                    dismissText = "取消",
+                    onDismiss = dismissLoginPrompt
                 )
             }
                 }
@@ -676,383 +690,6 @@ fun Ech0AppRoot(sharedInitial: SharePayload, composeRequest: Int = 0) {
                     onDismiss = { launchRelease = null }
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun PublishProgressBanner(
-    state: PublishProgressState,
-    modifier: Modifier = Modifier
-) {
-    AnimatedVisibility(
-        visible = state.running || state.finished,
-        enter = fadeIn(tween(160)) + slideInVertically(tween(220)) { -it / 2 },
-        exit = fadeOut(tween(160)),
-        modifier = modifier
-    ) {
-        val failed = state.finished && !state.success
-        val container = if (failed) MaterialTheme.colorScheme.errorContainer
-        else MaterialTheme.colorScheme.primaryContainer
-        val content = if (failed) MaterialTheme.colorScheme.onErrorContainer
-        else MaterialTheme.colorScheme.onPrimaryContainer
-        Surface(
-            shape = RoundedCornerShape(
-                topStart = 0.dp,
-                topEnd = 0.dp,
-                bottomStart = 20.dp,
-                bottomEnd = 20.dp
-            ),
-            color = container,
-            contentColor = content,
-            shadowElevation = 3.dp,
-            modifier = Modifier
-                .statusBarsPadding()
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp)
-        ) {
-            Column(
-                Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        state.label.ifBlank {
-                            if (state.running) "正在处理…" else "处理完成"
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (!state.indeterminate && state.running) {
-                        Text(
-                            "${(state.progress * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                }
-                state.detail?.let {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = content.copy(alpha = 0.8f)
-                    )
-                }
-                if (state.running) {
-                    if (state.indeterminate) {
-                        LinearWavyProgressIndicator(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = content,
-                            trackColor = content.copy(alpha = 0.2f)
-                        )
-                    } else {
-                        LinearWavyProgressIndicator(
-                            progress = { state.progress },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = content,
-                            trackColor = content.copy(alpha = 0.2f)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LaunchSplash() {
-    val reduceMotion = LocalReduceMotion.current
-    var entered by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { entered = true }
-    val shown = entered || reduceMotion
-    val logoScale by animateFloatAsState(
-        targetValue = if (shown) 1f else 0.86f,
-        animationSpec = if (reduceMotion) snap() else MaterialTheme.motionScheme.slowSpatialSpec(),
-        label = "splashLogoScale"
-    )
-    val contentAlpha by animateFloatAsState(
-        targetValue = if (shown) 1f else 0f,
-        animationSpec = if (reduceMotion) snap() else tween(320),
-        label = "splashContentAlpha"
-    )
-
-    Column(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier
-                .size(112.dp)
-                .graphicsLayer {
-                    scaleX = logoScale
-                    scaleY = logoScale
-                }
-        ) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Image(
-                    painter = painterResource(top.saltfish.ech0.R.drawable.ic_tree_logo),
-                    contentDescription = null,
-                    modifier = Modifier.size(76.dp)
-                )
-            }
-        }
-        Spacer(Modifier.height(18.dp))
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.graphicsLayer { alpha = contentAlpha }
-        ) {
-            Text(
-                "Ech0",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                LoadingIndicator(
-                    modifier = Modifier.size(20.dp),
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "正在同步最新内容…",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SystemBarsEffect(dark: Boolean, iconMode: String = "auto") {
-    val view = LocalView.current
-    val window = view.context.findActivity()?.window ?: return
-    SideEffect {
-        val lightIcons = when (iconMode) {
-            "light" -> false
-            "dark" -> true
-            else -> !dark
-        }
-        WindowCompat.getInsetsController(window, view).apply {
-            isAppearanceLightStatusBars = lightIcons
-            isAppearanceLightNavigationBars = lightIcons
-        }
-    }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
-
-// ---------- 悬浮 dock（QQ空间式：四角 tab + 中央发布钮跨在上沿） ----------
-
-@Composable
-private fun FloatingDock(
-    selectedTab: Int,
-    onSelect: (Int) -> Unit,
-    onPublish: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    // 注意：shadow 的 clip 默认值是 elevation>0（=true），会裁掉凸出的 FAB，必须显式 false
-    Row(
-        modifier = modifier
-            .navigationBarsPadding()
-            .fillMaxWidth()
-            .padding(horizontal = ContentPadding, vertical = 10.dp)
-            .shadow(6.dp, CircleShape, clip = false)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceEvenly
-    ) {
-        DockItem(Icons.Filled.Home, "首页", selectedTab == 0) { onSelect(0) }
-        DockItem(Icons.Filled.Explore, "发现", selectedTab == 1) { onSelect(1) }
-        // 中央发布钮：完整放在 dock 内，无阴影（与容器贴合）
-        FloatingActionButton(
-            onClick = onPublish,
-            elevation = FloatingActionButtonDefaults.elevation(
-                defaultElevation = 0.dp,
-                pressedElevation = 0.dp
-            )
-        ) {
-            Icon(Icons.Filled.Add, contentDescription = "写说说")
-        }
-        DockItem(Icons.Filled.Link, "友链", selectedTab == 2) { onSelect(2) }
-        DockItem(Icons.Filled.Person, "我的", selectedTab == 3) { onSelect(3) }
-    }
-}
-
-@Composable
-private fun DockItem(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val reduceMotion = LocalReduceMotion.current
-    val background by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-        animationSpec = if (reduceMotion) snap() else MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "dockColor"
-    )
-    val corner by animateDpAsState(
-        targetValue = if (selected) 22.dp else 12.dp,
-        animationSpec = if (reduceMotion) snap() else MaterialTheme.motionScheme.fastSpatialSpec(),
-        label = "dockShape"
-    )
-    val contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
-    else MaterialTheme.colorScheme.onSurfaceVariant
-    // 超大字号下隐藏文字标签，避免窄 dock 内竖排/裁切；图标仍带 contentDescription
-    val showLabel = LocalDensity.current.fontScale < 1.5f
-
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(corner),
-        color = background,
-        contentColor = contentColor,
-        modifier = Modifier.semantics {
-            role = Role.Tab
-            this.selected = selected
-        }
-    ) {
-        Column(
-            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Icon(icon, contentDescription = label, modifier = Modifier.size(24.dp))
-            if (showLabel) {
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = contentColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-// ---------- 首启连接引导 ----------
-
-@Composable
-fun SetupScreen(
-    onClose: () -> Unit,
-    onConnected: () -> Unit
-) {
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var url by remember { mutableStateOf(Ech0Store.current.baseUrl.ifBlank { "https://" }) }
-    var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
-
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        // 首启卡：Expressive 弹簧弹入
-        val entrance = remember {
-            MutableTransitionState(false).apply { targetState = true }
-        }
-        AnimatedVisibility(
-            visibleState = entrance,
-            enter = fadeIn(tween(180)) + scaleIn(
-                initialScale = 0.88f,
-                animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
-            )
-        ) {
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(ContentPadding + 12.dp)
-        ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(24.dp)
-                    .verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(76.dp)
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Image(
-                            painter = androidx.compose.ui.res.painterResource(top.saltfish.ech0.R.drawable.ic_tree_logo),
-                            contentDescription = null,
-                            modifier = Modifier.size(52.dp)
-                        )
-                    }
-                }
-                Text(
-                    "连接你的 Ech0 实例",
-                    style = MaterialTheme.typography.headlineSmall
-                )
-                Text(
-                    "填入你自建站点的地址，比如 https://echo.example.com",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    singleLine = true,
-                    label = { Text("实例地址") },
-                    shape = MaterialTheme.shapes.large,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        imeAction = ImeAction.Done
-                    ),
-                    modifier = Modifier.fillMaxWidth().imePadding()
-                )
-                message?.let {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-                Button(
-                    onClick = {
-                        if (busy) return@Button
-                        busy = true
-                        message = null
-                        scope.launch {
-                            try {
-                                Ech0Store.setBaseUrl(url)
-                                url = Ech0Store.current.baseUrl
-                                SiteStore.hello(force = true)
-                                val settings = SiteStore.settings(force = true)
-                                Ech0Store.setServerName(settings.site_title.ifBlank { settings.server_name })
-                                onConnected()
-                            } catch (e: Exception) {
-                                if (e.isCancellationLike()) return@launch
-                                message = e.userMessage()
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    },
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (busy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(if (busy) "连接中…" else "连接")
-                }
-                TextButton(onClick = onClose) {
-                    Text("先逛逛 · 稍后在「我的 → 设置」里填写")
-                }
-            }
-        }
         }
     }
 }

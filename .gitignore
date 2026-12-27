@@ -15,3 +15,6 @@ dist/
 
 # 项目站点，不纳入主仓库
 site/
+
+# 本地 wrangler 缓存/账号信息
+.wrangler/

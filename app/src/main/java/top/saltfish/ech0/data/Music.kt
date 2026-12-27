@@ -15,6 +15,13 @@ data class MusicTrack(
     val lrc: String
 )
 
+/** 音乐元数据查询结果：区分「未配置音乐源」与网络/解析失败，供卡片展示不同文案 */
+sealed interface MusicLookupResult {
+    data class Track(val track: MusicTrack) : MusicLookupResult
+    data class NoSource(val remote: Boolean) : MusicLookupResult
+    object Failed : MusicLookupResult
+}
+
 object MusicLinks {
 
     /** 网易云分享出来的 163cn.tv 短链，需要先跟随 302 才能拿到正式链接 */

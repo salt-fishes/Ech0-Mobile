@@ -2,6 +2,7 @@
 
 package top.saltfish.ech0.ui.composer
 
+import top.saltfish.ech0.ui.events.ComposerBus
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -30,7 +31,9 @@ import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -54,6 +57,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -91,6 +95,8 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.toShape
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -135,6 +141,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
@@ -162,6 +169,8 @@ import kotlinx.serialization.json.put
 import top.saltfish.ech0.SharePayload
 import top.saltfish.ech0.data.Ech0Api
 import top.saltfish.ech0.data.Ech0Store
+import top.saltfish.ech0.data.canPublishEcho
+import top.saltfish.ech0.data.localServerCaps
 import top.saltfish.ech0.data.Echo
 import top.saltfish.ech0.data.EchoExtension
 import top.saltfish.ech0.data.EchoFileUpsertDto
@@ -171,7 +180,11 @@ import top.saltfish.ech0.data.ImageBedRegisterException
 import top.saltfish.ech0.data.MediaUploader
 import top.saltfish.ech0.data.Tag
 import top.saltfish.ech0.data.TagUpsertDto
+import top.saltfish.ech0.ui.common.Ech0Chip
 import top.saltfish.ech0.ui.common.Ech0ChoiceGroup
+import top.saltfish.ech0.ui.common.Ech0Dialog
+import top.saltfish.ech0.ui.common.ech0PressScale
+import top.saltfish.ech0.ui.common.rememberMorphShape
 import top.saltfish.ech0.ui.common.Ech0Slider
 import top.saltfish.ech0.ui.common.PublishProgress
 import top.saltfish.ech0.data.isCancellationLike
@@ -239,12 +252,6 @@ class ImageItem(
  */
 private val uploadScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-// 草稿箱「继续编辑」/ 详情页「编辑说说」通道
-object ComposerBus {
-    var restoreDraft: DraftPayload? = null
-    var editEcho: Echo? = null
-}
-
 // ---------- 抽屉 → 全屏编辑器 ----------
 
 @Composable
@@ -258,7 +265,7 @@ fun ComposerSheet(
     val context = LocalContext.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val density = LocalDensity.current
-    val isAdmin = Ech0Store.current.isAdmin
+    val canPublish = canPublishEcho(Ech0Store.current)
     val uploadSemaphore = remember {
         Semaphore(Ech0Store.current.uploadConcurrency.coerceIn(1, 3))
     }
@@ -691,8 +698,12 @@ fun ComposerSheet(
 
     fun publish() {
         if (publishing || closing) return
-        if (!isAdmin) {
-            toast = "仅管理员账号可发布，请先在「我的」登录"
+        if (!canPublish) {
+            toast = if (localServerCaps().memberPublish) {
+                "请先登录后再发布说说"
+            } else {
+                "仅管理员账号可发布，请先在「我的」登录"
+            }
             return
         }
         val editing = editingEcho
@@ -1030,14 +1041,14 @@ fun ComposerSheet(
                         ) {
                             Text(
                                 "取消",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelLargeEmphasized,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
 
                         Text(
                             if (editingEcho != null) "编辑说说" else "写说说",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleMediumEmphasized,
                             modifier = Modifier.align(Alignment.Center)
                         )
 
@@ -1052,7 +1063,8 @@ fun ComposerSheet(
                                             publish()
                                         }
                                     },
-                                    enabled = isAdmin && !publishing,
+                                    enabled = canPublish && !publishing &&
+                                        (content.isNotBlank() || images.isNotEmpty() || existingFiles.isNotEmpty()),
                                     shape = RoundedCornerShape(
                                         topStart = 24.dp,
                                         bottomStart = 24.dp,
@@ -1067,7 +1079,8 @@ fun ComposerSheet(
                                             publishing -> "发布中…"
                                             editingEcho != null -> "保存"
                                             else -> "发表"
-                                        }
+                                        },
+                                        style = MaterialTheme.typography.labelLargeEmphasized
                                     )
                                 }
                             },
@@ -1075,7 +1088,7 @@ fun ComposerSheet(
                                 Box {
                                     FilledIconButton(
                                         onClick = { publishMenu = true },
-                                        enabled = isAdmin && !publishing,
+                                        enabled = canPublish && !publishing,
                                         shape = RoundedCornerShape(
                                             topStart = 8.dp,
                                             bottomStart = 8.dp,
@@ -1132,8 +1145,13 @@ fun ComposerSheet(
                         )
                     }
 
-                    // 非管理员提示条（发布禁用的原因就近呈现）
-                    if (!isAdmin) {
+                    // 无发布权限提示条（发布禁用的原因就近呈现）
+                    if (!canPublish) {
+                        val notice = if (localServerCaps().memberPublish) {
+                            "登录后即可发表说说"
+                        } else {
+                            "仅管理员可发表说说，当前账号无发布权限"
+                        }
                         Surface(
                             shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.secondaryContainer,
@@ -1152,7 +1170,7 @@ fun ComposerSheet(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    "仅管理员可发表说说，当前账号无发布权限",
+                                    notice,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
@@ -1224,46 +1242,24 @@ fun ComposerSheet(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        AssistChip(
-                                            onClick = { showQualityDialog = true },
-                                            label = {
-                                                Text(
-                                                    "画质：${when (qualityMode) {
-                                                        "original" -> "原图"
-                                                        "compressed" -> "压缩"
-                                                        else -> "自定义 $quality%"
-                                                    }} · ${when (imageFormat) {
-                                                        "jpeg" -> "JPG"
-                                                        "png" -> "PNG"
-                                                        "auto" -> "原格式"
-                                                        else -> "WebP"
-                                                    }}",
-                                                    style = MaterialTheme.typography.labelSmall
-                                                )
-                                            },
-                                            leadingIcon = {
-                                                Icon(
-                                                    Icons.Filled.Tune,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
+                                        Ech0Chip(
+                                            label = "画质：${when (qualityMode) {
+                                                "original" -> "原图"
+                                                "compressed" -> "压缩"
+                                                else -> "自定义 $quality%"
+                                            }} · ${when (imageFormat) {
+                                                "jpeg" -> "JPG"
+                                                "png" -> "PNG"
+                                                "auto" -> "原格式"
+                                                else -> "WebP"
+                                            }}",
+                                            leadingIcon = Icons.Filled.Tune,
+                                            onClick = { showQualityDialog = true }
                                         )
-                                        AssistChip(
-                                            onClick = { showLayoutPicker = true },
-                                            label = {
-                                                Text(
-                                                    "布局：${layoutLabel(layout)}",
-                                                    style = MaterialTheme.typography.labelSmall
-                                                )
-                                            },
-                                            leadingIcon = {
-                                                Icon(
-                                                    Icons.Filled.Widgets,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
+                                        Ech0Chip(
+                                            label = "布局：${layoutLabel(layout)}",
+                                            leadingIcon = Icons.Filled.Widgets,
+                                            onClick = { showLayoutPicker = true }
                                         )
                                     }
                                 }
@@ -1292,16 +1288,12 @@ fun ComposerSheet(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 tags.forEach { tag ->
-                                    InputChip(
-                                        selected = false,
-                                        onClick = { tags = tags - tag },
-                                        label = { Text("#$tag") },
-                                        trailingIcon = {
-                                            Icon(
-                                                Icons.Filled.Close, contentDescription = "移除",
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                        }
+                                    Ech0Chip(
+                                        label = "#$tag",
+                                        selected = true,
+                                        trailingIcon = Icons.Filled.Close,
+                                        trailingContentDescription = "移除",
+                                        onClick = { tags = tags - tag }
                                     )
                                 }
                             }
@@ -1318,11 +1310,11 @@ fun ComposerSheet(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         unselected.take(20).forEach { tag ->
-                                            AssistChip(
+                                            Ech0Chip(
+                                                label = "#${tag.name}",
                                                 onClick = {
                                                     if (tags.size < 5) tags = tags + tag.name
-                                                },
-                                                label = { Text("#${tag.name}", style = MaterialTheme.typography.labelSmall) }
+                                                }
                                             )
                                         }
                                     }
@@ -1380,29 +1372,37 @@ fun ComposerSheet(
 
                     }
 
-                    // 底部工具条（一行折叠全部辅助功能）
+                    // 底部工具条：分组 + 明确选中态（可见性 / 附加内容 / 时间 / 全屏）
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         ToolIcon(
                             if (private) Icons.Filled.Lock else Icons.Filled.Public,
-                            if (private) "私密" else "公开"
+                            if (private) "私密" else "公开",
+                            active = private
                         ) { private = !private }
-                        ToolIcon(Icons.Filled.Widgets, "卡片") {
+                        ToolIcon(Icons.Filled.Widgets, "卡片", active = extension != null) {
                             extensionInitialType = null
                             showExtensionDialog = true
                         }
-                        ToolIcon(Icons.Filled.Schedule, "补记") { showTimeDialog = true }
-                        ToolIcon(Icons.Filled.MyLocation, "位置") {
+                        ToolIcon(Icons.Filled.MyLocation, "位置", active = extension?.type == "LOCATION") {
                             extensionInitialType = "LOCATION"
                             showExtensionDialog = true
                         }
-                        ToolIcon(Icons.Filled.Tag, "话题") { showTagEditor = !showTagEditor }
+                        ToolIcon(
+                            Icons.Filled.Tag,
+                            if (tags.isNotEmpty()) "话题·${tags.size}" else "话题",
+                            active = showTagEditor || tags.isNotEmpty()
+                        ) { showTagEditor = !showTagEditor }
+                        ToolIcon(Icons.Filled.Schedule, "补记", active = createdAtOverride != null) {
+                            showTimeDialog = true
+                        }
                         Spacer(Modifier.weight(1f))
                         if (!expanded) {
                             ToolIcon(Icons.Filled.ExpandLess, "全屏") { expanded = true }
@@ -1463,73 +1463,90 @@ fun ComposerSheet(
     }
 
     if (showPublishConfirm) {
-        AlertDialog(
+        Ech0Dialog(
+            title = if (editingEcho != null) "保存修改？" else "发布这条说说？",
+            icon = Icons.Filled.Save,
+            text = "发布前确认已开启，本操作会立即提交。",
             onDismissRequest = { showPublishConfirm = false },
-            title = { Text(if (editingEcho != null) "保存修改？" else "发布这条说说？") },
-            text = { Text("发布前确认已开启，本操作会立即提交。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showPublishConfirm = false
-                    publish()
-                }) { Text("确认") }
+            confirmText = "确认",
+            onConfirm = {
+                showPublishConfirm = false
+                publish()
             },
-            dismissButton = {
-                TextButton(onClick = { showPublishConfirm = false }) { Text("取消") }
-            }
+            dismissText = "取消",
+            onDismiss = { showPublishConfirm = false }
         )
     }
 
     if (showClosePrompt) {
-        AlertDialog(
+        Ech0Dialog(
+            title = "保留这条草稿？",
+            icon = Icons.Filled.Save,
             onDismissRequest = { showClosePrompt = false },
-            title = { Text("保存草稿？") },
-            text = {
-                Column {
-                    Text("这条说说还没有发布，可以保存到草稿箱，下次继续编辑。")
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { autoSaveOnDraftClose = !autoSaveOnDraftClose },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = autoSaveOnDraftClose,
-                            onCheckedChange = { autoSaveOnDraftClose = it }
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            "以后自动保存，不再询问",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+            dismissText = null,
+            confirmText = null
+        ) {
+            Text(
+                "内容已自动保存为草稿。可以保留到草稿箱，或丢弃本次编辑。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .clickable { autoSaveOnDraftClose = !autoSaveOnDraftClose }
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(
+                    checked = autoSaveOnDraftClose,
+                    onCheckedChange = { autoSaveOnDraftClose = it }
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    "以后自动保留，不再询问",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = {
+                    showClosePrompt = false
+                    autoSaveOnDraftClose = false
+                }) {
+                    Text("继续编辑", style = MaterialTheme.typography.labelLargeEmphasized)
                 }
-            },
-            confirmButton = {
-                Row {
-                    TextButton(onClick = {
+                TextButton(
+                    onClick = {
                         showClosePrompt = false
-                        autoSaveOnDraftClose = false
-                    }) { Text("继续编辑") }
-                    TextButton(
-                        onClick = {
-                            showClosePrompt = false
-                            closeWithDraftAction(false)
+                        closeWithDraftAction(false)
+                    }
+                ) {
+                    Text(
+                        "丢弃草稿",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                Button(
+                    onClick = {
+                        showClosePrompt = false
+                        if (autoSaveOnDraftClose) {
+                            scope.launch { Ech0Store.setPromptSaveDraft(false) }
                         }
-                    ) { Text("不保存") }
-                    Button(
-                        onClick = {
-                            showClosePrompt = false
-                            if (autoSaveOnDraftClose) {
-                                scope.launch { Ech0Store.setPromptSaveDraft(false) }
-                            }
-                            closeWithDraftAction(true)
-                        }
-                    ) { Text("存草稿") }
+                        closeWithDraftAction(true)
+                    }
+                ) {
+                    Text("保留草稿", style = MaterialTheme.typography.labelLargeEmphasized)
                 }
             }
-        )
+        }
     }
 
     // Snackbar：Expressive 弹簧弹入 / 缩小淡出（容器常驻以播放退出动画）
@@ -1587,1201 +1604,72 @@ private fun StatusRow(text: String, onClick: (() -> Unit)? = null, onClear: () -
 }
 
 @Composable
-private fun ToolIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun ToolIcon(icon: ImageVector, label: String, active: Boolean = false, onClick: () -> Unit) {
+    val reduceMotion = LocalReduceMotion.current
+    val interaction = remember { MutableInteractionSource() }
+    val morph by animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = if (reduceMotion) snap() else MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "toolIconMorph"
+    )
+    val bg by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        animationSpec = tween(if (reduceMotion) 0 else 180),
+        label = "toolIconBg"
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (active) 1.08f else 1f,
+        animationSpec = if (reduceMotion) snap() else MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "toolIconScale"
+    )
+    val badgeShape = rememberMorphShape(
+        MaterialShapes.Circle,
+        MaterialShapes.Cookie4Sided,
+        morph
+    )
     Column(
         Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .clip(RoundedCornerShape(16.dp))
+            .ech0PressScale(interaction, pressedScale = 0.9f)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .widthIn(min = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(
-            icon, label,
-            tint = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(22.dp)
-        )
+        Surface(
+            shape = badgeShape,
+            color = bg,
+            contentColor = if (active) MaterialTheme.colorScheme.onPrimaryContainer
+            else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(34.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    icon,
+                    label,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .graphicsLayer {
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        }
+                )
+            }
+        }
+        Spacer(Modifier.height(2.dp))
         Text(
             label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            style = if (active) MaterialTheme.typography.labelSmallEmphasized
+            else MaterialTheme.typography.labelSmall,
+            color = if (active) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
         )
     }
 }
 
 // ---------- 九宫格编辑器（QQ空间式：末位 + 号，逐张进度，单张重试） ----------
-
-@Composable
-fun ImageGridEditor(
-    images: List<ImageItem>,
-    showUploadState: Boolean = true,
-    onAdd: () -> Unit,
-    onRetry: (ImageItem) -> Unit,
-    onRemove: (ImageItem) -> Unit,
-    onEdit: (ImageItem) -> Unit,
-    onMove: (from: Int, to: Int) -> Unit,
-    onLayoutClick: () -> Unit
-) {
-    val reduceMotion = LocalReduceMotion.current
-    val haptics = LocalHapticFeedback.current
-    var gridEditMode by remember { mutableStateOf(false) }
-    var draggingIndex by remember { mutableStateOf(-1) }
-    var dropTargetIndex by remember { mutableStateOf(-1) }
-    BackHandler(enabled = gridEditMode) { gridEditMode = false }
-    LaunchedEffect(images.isEmpty()) {
-        if (images.isEmpty()) gridEditMode = false
-    }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val cellPx = with(LocalDensity.current) { (maxWidth / 3).toPx() }
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .animateContentSize(
-                    animationSpec = if (reduceMotion) snap()
-                    else MaterialTheme.motionScheme.defaultSpatialSpec()
-                )
-        ) {
-        if (images.isNotEmpty()) {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Filled.DragIndicator,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    if (gridEditMode) "长按拖动排序 · 点 × 删除" else "轻点预览 · 长按管理",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (gridEditMode) {
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { gridEditMode = false }) {
-                        Text("完成", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-        }
-        (images + listAddSlot(images.size < 9)).chunked(3).forEach { row ->
-            Row(Modifier.fillMaxWidth()) {
-                row.forEach { item ->
-                    if (item == null) {
-                        // 加号位
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .aspectRatio(1f)
-                                .padding(4.dp)
-                                .clip(MaterialTheme.shapes.medium)
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .clickable(onClick = onAdd),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Filled.Add, "添加图片",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(28.dp)
-                            )
-                        }
-                    } else {
-                        val itemIndex = images.indexOf(item)
-                        var dragging by remember(item.uri) { mutableStateOf(false) }
-                        var dragOffset by remember(item.uri) { mutableStateOf(Offset.Zero) }
-                        val isDropTarget = draggingIndex >= 0 &&
-                            dropTargetIndex == itemIndex &&
-                            draggingIndex != itemIndex
-                        val dragScale by animateFloatAsState(
-                            targetValue = if (dragging) 1.06f else 1f,
-                            animationSpec = if (reduceMotion) snap()
-                            else MaterialTheme.motionScheme.fastSpatialSpec(),
-                            label = "dragScale"
-                        )
-                        val dragElevation by animateDpAsState(
-                            targetValue = if (dragging) 12.dp else 0.dp,
-                            animationSpec = if (reduceMotion) snap()
-                            else MaterialTheme.motionScheme.fastSpatialSpec(),
-                            label = "dragElevation"
-                        )
-                        val dragCorner by animateDpAsState(
-                            targetValue = if (dragging) 20.dp else 16.dp,
-                            animationSpec = if (reduceMotion) snap()
-                            else MaterialTheme.motionScheme.fastSpatialSpec(),
-                            label = "dragCorner"
-                        )
-                        val dragShape = RoundedCornerShape(dragCorner)
-                        val targetBorder by animateColorAsState(
-                            targetValue = if (isDropTarget) MaterialTheme.colorScheme.primary
-                            else Color.Transparent,
-                            animationSpec = if (reduceMotion) snap()
-                            else MaterialTheme.motionScheme.fastEffectsSpec(),
-                            label = "dropTargetBorder"
-                        )
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .aspectRatio(1f)
-                                .padding(4.dp)
-                                .zIndex(if (dragging) 2f else 0f)
-                                .graphicsLayer {
-                                    translationX = dragOffset.x
-                                    translationY = dragOffset.y
-                                    scaleX = dragScale
-                                    scaleY = dragScale
-                                    shadowElevation = dragElevation.toPx()
-                                    shape = dragShape
-                                    clip = false
-                                }
-                                .pointerInput(item.uri, images.size, cellPx, gridEditMode) {
-                                    if (!gridEditMode) return@pointerInput
-                                    detectDragGesturesAfterLongPress(
-                                        onDragStart = {
-                                            if (itemIndex >= 0) {
-                                                dragging = true
-                                                dragOffset = Offset.Zero
-                                                draggingIndex = itemIndex
-                                                dropTargetIndex = itemIndex
-                                                haptics.performHapticFeedback(
-                                                    HapticFeedbackType.LongPress
-                                                )
-                                            }
-                                        },
-                                        onDrag = { change, amount ->
-                                            if (dragging) {
-                                                change.consume()
-                                                dragOffset += amount
-                                                val colDelta = (dragOffset.x / cellPx).roundToInt()
-                                                val rowDelta = (dragOffset.y / cellPx).roundToInt()
-                                                val target = (itemIndex + rowDelta * 3 + colDelta)
-                                                    .coerceIn(0, images.lastIndex)
-                                                if (target != dropTargetIndex) {
-                                                    dropTargetIndex = target
-                                                    haptics.performHapticFeedback(
-                                                        HapticFeedbackType.TextHandleMove
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        onDragEnd = {
-                                            if (dragging && itemIndex >= 0 &&
-                                                dropTargetIndex in images.indices &&
-                                                dropTargetIndex != itemIndex
-                                            ) {
-                                                onMove(itemIndex, dropTargetIndex)
-                                            }
-                                            dragging = false
-                                            dragOffset = Offset.Zero
-                                            draggingIndex = -1
-                                            dropTargetIndex = -1
-                                        },
-                                        onDragCancel = {
-                                            dragging = false
-                                            dragOffset = Offset.Zero
-                                            draggingIndex = -1
-                                            dropTargetIndex = -1
-                                        }
-                                    )
-                                }
-                                .then(
-                                    if (!gridEditMode) {
-                                        Modifier.combinedClickable(
-                                            onClick = { onEdit(item) },
-                                            onLongClick = {
-                                                gridEditMode = true
-                                                haptics.performHapticFeedback(
-                                                    HapticFeedbackType.LongPress
-                                                )
-                                            }
-                                        )
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .clip(dragShape)
-                                .background(MaterialTheme.colorScheme.surfaceContainer)
-                        ) {
-                            AsyncImage(
-                                model = item.uri,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            if (dragging || isDropTarget) {
-                                Box(
-                                    Modifier
-                                        .matchParentSize()
-                                        .background(
-                                            if (isDropTarget) {
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
-                                            } else {
-                                                Color.Transparent
-                                            }
-                                        )
-                                        .border(
-                                            width = if (dragging) 1.5.dp else 2.dp,
-                                            color = if (dragging) {
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
-                                            } else {
-                                                targetBorder
-                                            },
-                                            shape = if (dragging) dragShape else RoundedCornerShape(16.dp)
-                                        )
-                                )
-                            }
-                            when (val st = item.state) {
-                                is UploadState.Uploading -> if (showUploadState) {
-                                    Box(
-                                        Modifier.fillMaxSize().background(Color.Black.copy(0.35f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        CircularWavyProgressIndicator(
-                                            progress = { st.progress },
-                                            color = Color.White,
-                                            trackColor = Color.White.copy(0.3f),
-                                            modifier = Modifier.size(34.dp)
-                                        )
-                                    }
-                                }
-
-                                is UploadState.Failed -> {
-                                    Box(
-                                        Modifier
-                                            .fillMaxSize()
-                                            .background(MaterialTheme.colorScheme.errorContainer.copy(0.7f))
-                                            .clickable { onRetry(item) },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.Refresh, "重试",
-                                            tint = MaterialTheme.colorScheme.onErrorContainer,
-                                            modifier = Modifier.size(26.dp)
-                                        )
-                                    }
-                                }
-
-                                is UploadState.Done -> {
-                                    Box(
-                                        Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .padding(5.dp)
-                                            .size(18.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF2E7D32))
-                                    )
-                                }
-
-                                UploadState.Pending -> {}
-                            }
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = gridEditMode,
-                                modifier = Modifier.align(Alignment.TopStart),
-                                enter = fadeIn(tween(if (reduceMotion) 0 else 120)) +
-                                    scaleIn(
-                                        initialScale = 0.7f,
-                                        animationSpec = tween(if (reduceMotion) 0 else 160)
-                                    ),
-                                exit = fadeOut(tween(if (reduceMotion) 0 else 100)) +
-                                    scaleOut(
-                                        targetScale = 0.7f,
-                                        animationSpec = tween(if (reduceMotion) 0 else 120)
-                                    )
-                            ) {
-                                Box(
-                                    Modifier
-                                        .padding(5.dp)
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        Icons.Filled.DragIndicator,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            }
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = gridEditMode,
-                                modifier = Modifier.align(Alignment.TopEnd),
-                                enter = fadeIn(tween(if (reduceMotion) 0 else 120)) +
-                                    scaleIn(
-                                        initialScale = 0.7f,
-                                        animationSpec = tween(if (reduceMotion) 0 else 160)
-                                    ),
-                                exit = fadeOut(tween(if (reduceMotion) 0 else 100)) +
-                                    scaleOut(
-                                        targetScale = 0.7f,
-                                        animationSpec = tween(if (reduceMotion) 0 else 120)
-                                    )
-                            ) {
-                                Box(
-                                    Modifier
-                                        .padding(5.dp)
-                                        .size(24.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f))
-                                        .clickable { onRemove(item) },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        Icons.Filled.Close, "删除图片",
-                                        tint = MaterialTheme.colorScheme.onErrorContainer,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                repeat(3 - row.size) {
-                    Spacer(Modifier.weight(1f).aspectRatio(1f).padding(4.dp))
-                }
-            }
-        }
-    }
-    }
-}
-
-private fun listAddSlot(show: Boolean): List<ImageItem?> = if (show) listOf(null) else emptyList()
-
-// ---------- 编辑旧帖：只解除附件关系，不删除服务端文件 ----------
-
-@Composable
-private fun ExistingImageEditor(
-    echo: Echo?,
-    remainingIds: Set<String>,
-    onRemove: (String) -> Unit
-) {
-    val files = echo?.echo_files.orEmpty().mapNotNull { ef ->
-        val id = ef.file?.id ?: ef.file_id
-        if (id.isBlank() || id !in remainingIds) null else id to ef.file?.url.orEmpty()
-    }
-    if (files.isEmpty()) return
-    Column(Modifier.fillMaxWidth()) {
-        Text(
-            "图片：${files.size} 张，点 × 移除（只解除与本帖的关联）",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(4.dp))
-        files.chunked(3).forEach { row ->
-            Row(Modifier.fillMaxWidth()) {
-                row.forEach { (id, url) ->
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .aspectRatio(1f)
-                            .padding(4.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                    ) {
-                        AsyncImage(
-                            model = Ech0Api.resolveUrl(url),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        Box(
-                            Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(5.dp)
-                                .size(20.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(0.55f))
-                                .clickable { onRemove(id) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Filled.Close, "移除",
-                                tint = Color.White,
-                                modifier = Modifier.size(12.dp)
-                            )
-                        }
-                    }
-                }
-                repeat(3 - row.size) {
-                    Spacer(Modifier.weight(1f).aspectRatio(1f).padding(4.dp))
-                }
-            }
-        }
-    }
-}
-
-// ---------- 布局选择 ----------
-
-private val layoutOptions = listOf(
-    "waterfall" to "瀑布流",
-    "grid" to "网格",
-    "horizontal" to "横向",
-    "carousel" to "轮播",
-    "stack" to "堆叠",
-    "none" to "隐藏"
-)
-
-private fun layoutLabel(value: String): String =
-    layoutOptions.firstOrNull { it.first == value }?.second ?: value
-
-@Composable
-private fun LayoutPreview(value: String, selected: Boolean) {
-    val tint = if (selected) MaterialTheme.colorScheme.primary
-    else MaterialTheme.colorScheme.onSurfaceVariant
-    Canvas(Modifier.size(54.dp, 38.dp)) {
-        val gap = 2.dp.toPx()
-        val radius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-        val alpha = if (selected) 0.85f else 0.40f
-        fun block(x: Float, y: Float, bw: Float, bh: Float, a: Float = alpha) {
-            drawRoundRect(tint.copy(alpha = a), Offset(x, y), Size(bw, bh), radius)
-        }
-        when (value) {
-            "waterfall" -> {
-                val cw = (size.width - gap) / 2f
-                block(0f, 0f, cw, size.height * 0.58f)
-                block(0f, size.height * 0.58f + gap, cw, size.height * 0.42f - gap)
-                block(cw + gap, 0f, cw, size.height * 0.36f)
-                block(cw + gap, size.height * 0.36f + gap, cw, size.height * 0.64f - gap)
-            }
-            "grid" -> {
-                val cw = (size.width - 2 * gap) / 3f
-                val ch = (size.height - gap) / 2f
-                for (col in 0..2) for (row in 0..1) {
-                    block(col * (cw + gap), row * (ch + gap), cw, ch)
-                }
-            }
-            "horizontal" -> {
-                val cw = (size.width - 2 * gap) / 3f
-                for (col in 0..2) block(col * (cw + gap), 0f, cw, size.height)
-            }
-            "carousel" -> {
-                block(0f, 0f, size.width, size.height * 0.82f)
-                for (i in 0..2) {
-                    drawCircle(
-                        tint.copy(alpha = if (i == 0) 0.85f else 0.30f),
-                        radius = 1.2.dp.toPx(),
-                        center = Offset(
-                            size.width / 2f + (i - 1) * 7.dp.toPx(),
-                            size.height * 0.94f
-                        )
-                    )
-                }
-            }
-            "stack" -> {
-                block(size.width * 0.10f, 0f, size.width * 0.90f, size.height * 0.78f)
-                block(0f, size.height * 0.22f, size.width * 0.90f, size.height * 0.78f)
-            }
-            else -> {
-                block(0f, 0f, size.width, size.height, 0.18f)
-                drawLine(
-                    tint.copy(alpha = 0.65f),
-                    Offset(size.width * 0.22f, size.height * 0.78f),
-                    Offset(size.width * 0.78f, size.height * 0.22f),
-                    1.5.dp.toPx()
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun LayoutPickerDialog(current: String = "waterfall", onPick: (String) -> Unit) {
-    AlertDialog(
-        onDismissRequest = {},
-        title = { Text("图片布局") },
-        confirmButton = {},
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                layoutOptions.forEach { (value, label) ->
-                    Surface(
-                        onClick = { onPick(value) },
-                        shape = MaterialTheme.shapes.medium,
-                        color = if (value == current) MaterialTheme.colorScheme.secondaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            LayoutPreview(value, selected = value == current)
-                            Spacer(Modifier.width(12.dp))
-                            Text(label, style = MaterialTheme.typography.bodyLarge)
-                        }
-                    }
-                }
-            }
-        }
-    )
-}
-
-// ---------- 扩展卡编辑（6 种，payload 字段对照 web/src/typings/echo.d.ts） ----------
-
-@Composable
-fun ExtensionEditorDialog(
-    initial: EchoExtension?,
-    initialType: String? = null,
-    onSave: (EchoExtension) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var type by remember { mutableStateOf(initialType ?: initial?.type ?: "WEBSITE") }
-    var f1 by remember { mutableStateOf("") }
-    var f2 by remember { mutableStateOf("") }
-    var f3 by remember { mutableStateOf("") }
-    var linkInput by remember { mutableStateOf(extensionPrimaryLink(initial)) }
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var locationError by remember { mutableStateOf<String?>(null) }
-
-    fun applyLocation(latitude: Double, longitude: Double) {
-        f2 = String.format(java.util.Locale.US, "%.6f", latitude)
-        f3 = String.format(java.util.Locale.US, "%.6f", longitude)
-        if (f1.isBlank()) f1 = "当前位置"
-    }
-
-    suspend fun awaitLocation(manager: LocationManager, provider: String): Location? =
-        suspendCancellableCoroutine { cont ->
-            val signal = CancellationSignal()
-            cont.invokeOnCancellation { signal.cancel() }
-            manager.getCurrentLocation(provider, signal, context.mainExecutor) { location ->
-                if (cont.isActive) cont.resume(location)
-            }
-        }
-
-    fun fetchLocation() {
-        val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-        if (manager == null) {
-            locationError = "设备不支持定位"
-            return
-        }
-        val fine = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED
-        val coarse = context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED
-        if (!fine && !coarse) {
-            locationError = "定位权限未授予"
-            return
-        }
-        // Android 12+ 用户可能只给「大致位置」：此时不能用 GPS provider
-        val providers = buildList {
-            if (fine && manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                add(LocationManager.GPS_PROVIDER)
-            }
-            if (manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                add(LocationManager.NETWORK_PROVIDER)
-            }
-            if (fine && manager.isProviderEnabled(LocationManager.PASSIVE_PROVIDER)) {
-                add(LocationManager.PASSIVE_PROVIDER)
-            }
-        }
-        if (providers.isEmpty()) {
-            locationError = if (!fine) {
-                "只授予了大致位置：请允许精确位置，或在系统设置里打开网络定位"
-            } else {
-                "请先在系统设置里打开定位"
-            }
-            return
-        }
-        locationError = "正在定位…"
-        scope.launch {
-            var found: Location? = null
-            for (provider in providers) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    found = runCatching {
-                        withTimeoutOrNull(8000) { awaitLocation(manager, provider) }
-                    }.getOrNull()
-                }
-                if (found == null) {
-                    found = runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
-                }
-                if (found != null) break
-            }
-            if (found != null) {
-                applyLocation(found.latitude, found.longitude)
-                locationError = null
-            } else {
-                locationError = "定位超时：请到开阔处或打开 Wi-Fi/移动网络后重试"
-            }
-        }
-    }
-
-    val locationPermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { result ->
-        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (granted) fetchLocation() else locationError = "定位权限被拒绝"
-    }
-
-    fun requestLocation() {
-        val fine = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED
-        val coarse = context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED
-        if (fine || coarse) fetchLocation()
-        else locationPermission.launch(
-            arrayOf(
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.ACCESS_COARSE_LOCATION
-            )
-        )
-    }
-
-    var detectedHint by remember { mutableStateOf<String?>(null) }
-
-    // 回填：切换卡片类型时用已有内容填充；检测链接后直接写字段，不能再触发回填
-    fun backfill(t: String) {
-        val matched = initial?.takeIf { it.type == t }
-        val p = matched?.payload
-        linkInput = extensionPrimaryLink(matched)
-        f1 = when (t) {
-            "MUSIC" -> p?.get("url")?.toString()?.trim('"').orEmpty()
-            "VIDEO" -> p?.get("videoId")?.toString()?.trim('"').orEmpty()
-            "GITHUBPROJ" -> p?.get("repoUrl")?.toString()?.trim('"').orEmpty()
-            "WEBSITE" -> p?.get("site")?.toString()?.trim('"').orEmpty()
-            "LOCATION" -> p?.get("placeholder")?.toString()?.trim('"').orEmpty()
-            "TWEET" -> p?.get("url")?.toString()?.trim('"').orEmpty()
-            else -> ""
-        }
-        f2 = when (t) {
-            "WEBSITE" -> p?.get("title")?.toString()?.trim('"').orEmpty()
-            "LOCATION" -> p?.get("latitude")?.toString().orEmpty()
-            "TWEET" -> p?.get("username")?.toString()?.trim('"').orEmpty()
-            else -> ""
-        }
-        f3 = when (t) {
-            "LOCATION" -> p?.get("longitude")?.toString().orEmpty()
-            "TWEET" -> p?.get("statusId")?.toString()?.trim('"').orEmpty()
-            else -> ""
-        }
-    }
-    LaunchedEffect(Unit) { backfill(type) }
-
-    fun applyDetected(ext: EchoExtension) {
-        val p = ext.payload
-        type = ext.type
-        f1 = when (ext.type) {
-            "MUSIC" -> p?.get("url")?.toString()?.trim('"').orEmpty()
-            "VIDEO" -> p?.get("videoId")?.toString()?.trim('"').orEmpty()
-            "GITHUBPROJ" -> p?.get("repoUrl")?.toString()?.trim('"').orEmpty()
-            "WEBSITE" -> p?.get("site")?.toString()?.trim('"').orEmpty()
-            "LOCATION" -> p?.get("placeholder")?.toString()?.trim('"').orEmpty()
-            "TWEET" -> p?.get("url")?.toString()?.trim('"').orEmpty()
-            else -> f1
-        }
-        f2 = when (ext.type) {
-            "WEBSITE" -> p?.get("title")?.toString()?.trim('"').orEmpty()
-            "LOCATION" -> p?.get("latitude")?.toString().orEmpty()
-            "TWEET" -> p?.get("username")?.toString()?.trim('"').orEmpty()
-            else -> ""
-        }
-        f3 = when (ext.type) {
-            "LOCATION" -> p?.get("longitude")?.toString().orEmpty()
-            "TWEET" -> p?.get("statusId")?.toString()?.trim('"').orEmpty()
-            else -> ""
-        }
-        detectedHint = "已识别为" + when (ext.type) {
-            "GITHUBPROJ" -> "GitHub 仓库"
-            "VIDEO" -> "视频"
-            "MUSIC" -> "音乐"
-            "WEBSITE" -> "网站"
-            "LOCATION" -> "位置"
-            "TWEET" -> "X 推文"
-            else -> ext.type
-        }
-    }
-
-    fun detectFromLink(raw: String) {
-        val text = raw.trim()
-        if (!text.startsWith("http://") && !text.startsWith("https://")) return
-        val host = runCatching { java.net.URI(text).host.orEmpty() }.getOrDefault("")
-        // b23.tv 短链需要跟随跳转才能拿到 BV 号
-        if (host.equals("b23.tv", ignoreCase = true)) {
-            scope.launch {
-                val finalUrl = runCatching {
-                    HttpClients.thirdParty.newCall(
-                        okhttp3.Request.Builder().url(text).get().build()
-                    ).await().use { it.request.url.toString() }
-                }.getOrNull()
-                val ext = finalUrl?.let { detectExtension(it) }
-                if (ext != null && linkInput.trim() == text) {
-                    linkInput = text
-                    applyDetected(ext)
-                }
-            }
-            return
-        }
-        val ext = detectExtension(text) ?: run {
-            val coords = parseLatLng(text)
-            when {
-                coords != null && isMapHost(host) -> EchoExtension(
-                    "LOCATION",
-                    buildJsonObject {
-                        put("placeholder", "地图位置")
-                        put("latitude", coords.first)
-                        put("longitude", coords.second)
-                    }
-                )
-                host.isNotBlank() -> EchoExtension(
-                    "WEBSITE",
-                    buildJsonObject {
-                        put("site", text)
-                        put("title", host)
-                    }
-                )
-                else -> return
-            }
-        }
-        linkInput = text
-        applyDetected(ext)
-    }
-
-    val labels: Triple<String, String?, String?> = when (type) {
-        "MUSIC" -> Triple("音乐链接", null, null)
-        "VIDEO" -> Triple("视频 ID（B站 BV 号 / YouTube ID）", null, null)
-        "GITHUBPROJ" -> Triple("仓库地址", null, null)
-        "WEBSITE" -> Triple("网址", "标题", null)
-        "LOCATION" -> Triple("地点名", "纬度", "经度")
-        "TWEET" -> Triple("推文链接", "用户名", "Status ID")
-        else -> Triple("", null, null)
-    }
-
-    fun currentExtension(): EchoExtension {
-        val payload = when (type) {
-            "MUSIC" -> buildJsonObject { put("url", f1.trim()) }
-            "VIDEO" -> buildJsonObject { put("videoId", f1.trim()) }
-            "GITHUBPROJ" -> buildJsonObject { put("repoUrl", f1.trim()) }
-            "WEBSITE" -> buildJsonObject {
-                put("site", f1.trim())
-                put("title", f2.trim().ifBlank { f1.trim() })
-            }
-            "LOCATION" -> buildJsonObject {
-                put("placeholder", f1.trim())
-                put("latitude", f2.trim().toDoubleOrNull() ?: 0.0)
-                put("longitude", f3.trim().toDoubleOrNull() ?: 0.0)
-            }
-            "TWEET" -> buildJsonObject {
-                put("url", f1.trim())
-                put("username", f2.trim())
-                put("statusId", f3.trim())
-            }
-            else -> buildJsonObject { }
-        }
-        return EchoExtension(type = type, payload = payload)
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("扩展卡片") },
-        confirmButton = {
-            Button(onClick = { onSave(currentExtension()) }) { Text("保存") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-        text = {
-            Column(
-                Modifier
-                    .heightIn(max = 520.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedTextField(
-                    value = linkInput,
-                    onValueChange = { input ->
-                        linkInput = input
-                        detectedHint = null
-                        if (input.isNotBlank()) detectFromLink(input)
-                    },
-                    label = { Text("粘贴链接，自动识别") },
-                    placeholder = { Text("https://…") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    "支持 GitHub / B 站 / YouTube / 网易云 / QQ 音乐 / X 推文 / 地图 / 网站",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Ech0ChoiceGroup(
-                    options = listOf("WEBSITE", "VIDEO", "MUSIC", "GITHUBPROJ", "LOCATION", "TWEET")
-                        .map { it to it },
-                    selected = type,
-                    onSelect = { t ->
-                        backfill(t)
-                        type = t
-                        detectedHint = null
-                    }
-                )
-                detectedHint?.let {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                OutlinedTextField(
-                    value = f1,
-                    onValueChange = { f1 = it },
-                    label = { Text(labels.first) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                labels.second?.let {
-                    OutlinedTextField(
-                        value = f2,
-                        onValueChange = { f2 = it },
-                        label = { Text(it) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                labels.third?.let {
-                    OutlinedTextField(
-                        value = f3,
-                        onValueChange = { f3 = it },
-                        label = { Text(it) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                if (type == "LOCATION") {
-                    TextButton(onClick = { requestLocation() }) {
-                        Icon(
-                            Icons.Filled.MyLocation,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("使用当前位置")
-                    }
-                    locationError?.let {
-                        Text(
-                            it,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
-            }
-        }
-    )
-}
-
-// ---------- 链接识别辅助 ----------
-
-private fun extensionPrimaryLink(ext: EchoExtension?): String {
-    val payload = ext?.payload ?: return ""
-    fun str(key: String): String =
-        runCatching { payload[key]?.toString()?.trim('"').orEmpty() }.getOrDefault("")
-    return when (ext.type.uppercase()) {
-        "GITHUBPROJ" -> str("repoUrl")
-        "MUSIC" -> str("url")
-        "VIDEO" -> {
-            val id = str("videoId")
-            when {
-                id.startsWith("BV", ignoreCase = true) -> "https://www.bilibili.com/video/$id"
-                id.isNotBlank() -> "https://www.youtube.com/watch?v=$id"
-                else -> ""
-            }
-        }
-        "TWEET" -> str("url")
-        "WEBSITE" -> str("site")
-        "LOCATION" -> {
-            val lat = str("latitude")
-            val lng = str("longitude")
-            if (lat.isNotBlank() && lng.isNotBlank() && lat != "0.0" && lng != "0.0") {
-                "https://www.openstreetmap.org/?mlat=$lat&mlon=$lng#map=16/$lat/$lng"
-            } else ""
-        }
-        else -> ""
-    }
-}
-
-private fun parseLatLng(text: String): Pair<Double, Double>? {
-    val match = Regex("""(-?\d{1,3}(?:\.\d+)?)\s*[,，]\s*(-?\d{1,3}(?:\.\d+)?)""")
-        .find(text) ?: return null
-    val lat = match.groupValues[1].toDoubleOrNull() ?: return null
-    val lng = match.groupValues[2].toDoubleOrNull() ?: return null
-    if (lat !in -90.0..90.0 || lng !in -180.0..180.0) return null
-    return lat to lng
-}
-
-private fun isMapHost(host: String): Boolean {
-    val h = host.lowercase(java.util.Locale.ROOT)
-    return listOf(
-        "maps.google.", "google.com", "google.cn",
-        "amap.com", "openstreetmap.org", "maps.apple.com",
-        "map.baidu.com", "map.qq.com"
-    ).any { h == it || h.endsWith(".$it") || h.contains(it) }
-}
-
-// ---------- 上传画质 ----------
-
-@Composable
-fun QualityPickerDialog(
-    currentQuality: Int,
-    currentMode: String,
-    currentFormat: String,
-    onPick: (mode: String, quality: Int, format: String) -> Unit
-) {
-    var mode by remember { mutableStateOf(currentMode) }
-    var quality by remember { mutableStateOf(currentQuality) }
-    var format by remember { mutableStateOf(currentFormat) }
-    var qualityMenu by remember { mutableStateOf(false) }
-    var formatMenu by remember { mutableStateOf(false) }
-    var customQuality by remember {
-        mutableIntStateOf(
-            if (currentMode == "custom" && currentQuality in 1..100) currentQuality else 60
-        )
-    }
-    val qualityLabel = when (mode) {
-        "original" -> "原图"
-        "compressed" -> "压缩 · 30%"
-        else -> "自定义 · $quality%"
-    }
-    val formatLabel = when (format) {
-        "jpeg" -> "JPG"
-        "png" -> "PNG"
-        "auto" -> "原格式"
-        else -> "WebP"
-    }
-
-    AlertDialog(
-        onDismissRequest = { onPick(mode, quality, format) },
-        title = { Text("图片画质与格式") },
-        confirmButton = {
-            TextButton(onClick = { onPick(mode, quality, format) }) { Text("完成") }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { qualityMenu = true }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("画质", modifier = Modifier.weight(1f))
-                        Text(qualityLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Icon(Icons.Filled.ChevronRight, contentDescription = null)
-                    }
-                    DropdownMenu(
-                        expanded = qualityMenu,
-                        onDismissRequest = { qualityMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("压缩") },
-                            onClick = {
-                                mode = "compressed"
-                                quality = 30
-                                qualityMenu = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("原图") },
-                            onClick = {
-                                mode = "original"
-                                quality = 0
-                                qualityMenu = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("自定义") },
-                            onClick = {
-                                mode = "custom"
-                                quality = customQuality.coerceIn(1, 100)
-                                qualityMenu = false
-                            }
-                        )
-                    }
-                }
-
-                if (mode == "custom") {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "压缩比例",
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Text(
-                            "$quality%",
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                    Ech0Slider(
-                        value = quality.toFloat(),
-                        onValueChange = {
-                            quality = it.roundToInt().coerceIn(1, 100)
-                            customQuality = quality
-                        },
-                        valueRange = 1f..100f
-                    )
-                }
-
-                HorizontalDivider()
-
-                Box {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { formatMenu = true }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("格式", modifier = Modifier.weight(1f))
-                        Text(formatLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Icon(Icons.Filled.ChevronRight, contentDescription = null)
-                    }
-                    DropdownMenu(
-                        expanded = formatMenu,
-                        onDismissRequest = { formatMenu = false }
-                    ) {
-                        listOf(
-                            "webp" to "WebP",
-                            "jpeg" to "JPG",
-                            "png" to "PNG",
-                            "auto" to "原格式"
-                        ).forEach { (value, label) ->
-                            DropdownMenuItem(
-                                text = { Text(label) },
-                                onClick = {
-                                    format = value
-                                    formatMenu = false
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    )
-}
-
-// ---------- 补记时间 ----------
-
-@Composable
-fun TimeOverrideDialog(initial: Long? = null, onPick: (Long?) -> Unit) {
-    val zone = ZoneId.systemDefault()
-    var selected by remember(initial) {
-        mutableStateOf(
-            initial?.let { LocalDateTime.ofInstant(Instant.ofEpochSecond(it), zone) }
-                ?: LocalDateTime.now()
-        )
-    }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showTimePicker by remember { mutableStateOf(false) }
-    val dateFormat = remember { DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日") }
-    val timeFormat = remember { DateTimeFormatter.ofPattern("HH:mm") }
-
-    AlertDialog(
-        onDismissRequest = { onPick(initial) },
-        title = { Text("补记时间") },
-        confirmButton = {
-            TextButton(onClick = { onPick(selected.atZone(zone).toEpochSecond()) }) {
-                Text("确定")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = { onPick(null) }) { Text("清除补记") }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    "补记 = 修改这条说说的发布时间，会按你选择的日期和时间发布。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Surface(
-                    onClick = { showDatePicker = true },
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text(dateFormat.format(selected), style = MaterialTheme.typography.bodyLarge)
-                        Spacer(Modifier.weight(1f))
-                        Text("选择日期", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-                Surface(
-                    onClick = { showTimePicker = true },
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text(timeFormat.format(selected), style = MaterialTheme.typography.bodyLarge)
-                        Spacer(Modifier.weight(1f))
-                        Text("选择时间", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-                TextButton(onClick = { selected = LocalDateTime.now() }) {
-                    Text("使用当前时间", style = MaterialTheme.typography.labelMedium)
-                }
-            }
-        }
-    )
-
-    if (showDatePicker) {
-        val dateState = rememberDatePickerState(
-            initialSelectedDateMillis = selected.toLocalDate()
-                .atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        )
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    dateState.selectedDateMillis?.let { millis ->
-                        val date = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
-                        selected = LocalDateTime.of(date, selected.toLocalTime())
-                    }
-                    showDatePicker = false
-                }) { Text("确定") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) { Text("取消") }
-            }
-        ) {
-            DatePicker(state = dateState)
-        }
-    }
-
-    if (showTimePicker) {
-        val timeState = rememberTimePickerState(
-            initialHour = selected.hour,
-            initialMinute = selected.minute,
-            is24Hour = true
-        )
-        AlertDialog(
-            onDismissRequest = { showTimePicker = false },
-            title = { Text("选择时间") },
-            confirmButton = {
-                TextButton(onClick = {
-                    selected = selected.withHour(timeState.hour).withMinute(timeState.minute)
-                    showTimePicker = false
-                }) { Text("确定") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTimePicker = false }) { Text("取消") }
-            },
-            text = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    TimePicker(state = timeState)
-                }
-            }
-        )
-    }
-}

@@ -43,6 +43,10 @@ import top.saltfish.ech0.data.AppRelease
 import top.saltfish.ech0.data.DefaultGitHubRepo
 import top.saltfish.ech0.data.UpdateChecker
 import top.saltfish.ech0.data.userMessage
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import top.saltfish.ech0.ui.common.Ech0Dialog
+import top.saltfish.ech0.ui.common.Ech0Loading
 import top.saltfish.ech0.ui.common.MarkdownText
 
 /** GitHub Release 发现新版本时的底部卡片（启动静默检查 / 设置页手动检查共用） */
@@ -153,22 +157,26 @@ fun AppChangelogDialog(onDismiss: () -> Unit) {
 
     LaunchedEffect(Unit) { load() }
 
-    AlertDialog(
+    Ech0Dialog(
+        title = "更新记录",
+        icon = Icons.Filled.Refresh,
         onDismissRequest = onDismiss,
-        title = { Text("更新记录") },
-        text = {
-            Column(
-                Modifier
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+        confirmText = "知道了",
+        onConfirm = onDismiss,
+        dismissText = null
+    ) {
+        Column(
+            Modifier
+                .heightIn(max = 420.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
                 when {
                     loading -> Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        LoadingIndicator(modifier = Modifier.size(20.dp))
+                        Ech0Loading(size = 20.dp, contained = true)
                         Text(
                             "正在从 GitHub 获取更新记录…",
                             style = MaterialTheme.typography.bodySmall,
@@ -221,10 +229,6 @@ fun AppChangelogDialog(onDismiss: () -> Unit) {
                         if (index != releases.lastIndex) HorizontalDivider()
                     }
                 }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("知道了") }
         }
-    )
+    }
 }

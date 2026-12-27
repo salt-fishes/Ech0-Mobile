@@ -20,6 +20,14 @@ object ContentBus {
     var detailRevision by mutableIntStateOf(0)
         private set
 
+    /** 新发布后请求首页回到顶部（与 feedRevision 配合，编辑/删除不会触发） */
+    var feedScrollTopRevision by mutableIntStateOf(0)
+        private set
+
+    fun requestFeedScrollTop() {
+        feedScrollTopRevision++
+    }
+
     fun notifyPublished(echo: Echo? = null) {
         echo?.let { PostStore.upsert(it) }
         PostStore.invalidateQueries()

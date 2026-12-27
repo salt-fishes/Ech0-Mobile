@@ -106,6 +106,15 @@ data class EchoExtension(
     val payload: JsonObject? = null
 )
 
+/** 说说表情回应（Ech0 5.9.5+）；点赞按钮只使用 key = "like" */
+@Serializable
+data class ReactionCount(
+    val key: String = "",
+    val emoji: String = "",
+    val count: Int = 0,
+    val reacted: Boolean = false
+)
+
 @Serializable
 data class Echo(
     val id: String = "",
@@ -118,6 +127,7 @@ data class Echo(
     val extension: EchoExtension? = null,
     val tags: List<Tag> = emptyList(),
     val fav_count: Int = 0,
+    val reactions: List<ReactionCount> = emptyList(),
     val created_at: Long = 0
 )
 

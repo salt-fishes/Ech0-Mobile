@@ -36,100 +36,6 @@ import javax.crypto.spec.GCMParameterSpec
 
 private val Context.dataStore by preferencesDataStore(name = "ech0_settings")
 
-/** 当前登录/配置快照（OkHttp 拦截器同步读取用） */
-data class Ech0State(
-    val baseUrl: String = "",
-    val accessToken: String? = null,
-    val tokenExpiresAt: Long = 0,
-    val username: String = "",
-    val isAdmin: Boolean = false,
-    val likedIds: Set<String> = emptySet(),
-    val compressImages: Boolean = true,
-    /** 编辑器默认图片质量：30 压缩 / 0 原图 / 其他值自定义百分比 */
-    val defaultImageQuality: Int = 30,
-    /** 画质模式：compressed / original / custom（避免自定义 30% 被误判为压缩） */
-    val defaultImageQualityMode: String = "compressed",
-    /** 编辑器默认图片格式：webp / jpeg / png / auto */
-    val defaultImageFormat: String = "webp",
-    val themeMode: String = "system", // system | light | dark
-    val serverName: String = "",
-    val dynamicColor: Boolean = true,
-    val accentSeed: Long = 0xFF0B57D0,
-    val backgroundStyle: String = "default", // default | paper | mist | dusk | custom
-    val backgroundImage: String = "",
-    val backgroundBlur: Boolean = false,
-    val githubRepo: String = "salt-fishes/Ech0-Mobile",
-    val autoCheckAppUpdate: Boolean = true,
-    val commentEmail: String = "",
-    val avatarUrl: String = "",
-    val lowDataMode: Boolean = false,
-    val commentNickname: String = "",
-    val commentWebsite: String = "",
-    val commentUseDefault: Boolean = true,
-    /** 关闭编辑器时是否先询问保存；设置页以「自动保存草稿」的相反开关呈现 */
-    val promptSaveDraft: Boolean = true,
-    /** 全局字体缩放：0.85–1.30 */
-    val textScale: Float = 1f,
-    // ---------- 网络与流量 ----------
-    val slowInstanceMode: Boolean = false,
-    val wifiOnlyImages: Boolean = false,
-    val wifiOnlyMedia: Boolean = false,
-    val wifiOnlyUploads: Boolean = false,
-    val preloadNextPage: Boolean = true,
-    val feedCacheTtlMinutes: Int = 3,
-    val lowDataAvatars: Boolean = true,
-    val lowDataImages: Boolean = true,
-    val lowDataExtensionCovers: Boolean = true,
-    val lowDataExtensionMeta: Boolean = true,
-    // ---------- 阅读与外观 ----------
-    val lineHeightScale: Float = 1f,
-    val linkOpenMode: String = "inApp", // inApp | system
-    val feedImageQuality: String = "standard", // standard | high | original
-    val codeFont: String = "monospace", // monospace | serif
-    val autoPlayGif: Boolean = true,
-    val autoPlayVideo: Boolean = false,
-    val showRelativeTime: Boolean = true,
-    val amoledBlack: Boolean = false,
-    val highContrast: Boolean = false,
-    val reduceMotion: Boolean = false,
-    val statusBarIconMode: String = "auto", // auto | light | dark
-    val backgroundDim: Float = 0f,
-    // ---------- 编辑 ----------
-    val defaultLayout: String = "waterfall",
-    val defaultPrivate: Boolean = false,
-    val defaultTags: List<String> = emptyList(),
-    val uploadConcurrency: Int = 2,
-    val stripExif: Boolean = true,
-    val uploadRetryCount: Int = 1,
-    val publishConfirm: Boolean = false,
-    // ---------- 评论 ----------
-    val commentSort: String = "oldest", // oldest | newest
-    val commentConfirm: Boolean = false,
-    // ---------- 高级与存储 ----------
-    val updateCheckIntervalHours: Int = 24,
-    val customUserAgent: String = "",
-    val proxyUrl: String = "",
-    /** 图床上传；token 落盘加密，见 ImageBed.kt */
-    val imageBed: ImageBedConfig = ImageBedConfig(),
-    val imageCacheMaxMb: Int = 150,
-    val autoCleanCache: Boolean = true
-)
-
-/** 已保存实例：只存地址与显示名，不存 token */
-data class SavedInstance(
-    val baseUrl: String,
-    val name: String = "",
-    val lastUsedAt: Long = 0
-)
-
-/** 按实例隔离的评论身份 */
-data class StoredCommentIdentity(
-    val nickname: String,
-    val email: String,
-    val website: String,
-    val useDefault: Boolean = true
-)
-
 /** Android Keystore 加密盒：仅用于令牌落盘加密 */
 internal object CryptoBox {
     private const val KEY_ALIAS = "ech0_token_key"
@@ -173,7 +79,9 @@ object Ech0Store {
         val TOKEN = stringPreferencesKey("token_encrypted")
         val TOKEN_EXPIRES = longPreferencesKey("token_expires_at")
         val USERNAME = stringPreferencesKey("username")
+        val USER_ID = stringPreferencesKey("user_id")
         val IS_ADMIN = booleanPreferencesKey("is_admin")
+        val SERVER_VERSION = stringPreferencesKey("server_version")
         val LIKED = stringSetPreferencesKey("liked_ids")
         val COMPRESS = booleanPreferencesKey("compress_images")
         val DEFAULT_IMAGE_QUALITY = intPreferencesKey("default_image_quality")
@@ -278,7 +186,9 @@ object Ech0Store {
             accessToken = prefs[Keys.TOKEN]?.let { CryptoBox.decrypt(it) },
             tokenExpiresAt = prefs[Keys.TOKEN_EXPIRES] ?: 0,
             username = prefs[Keys.USERNAME] ?: "",
+            userId = prefs[Keys.USER_ID] ?: "",
             isAdmin = prefs[Keys.IS_ADMIN] ?: false,
+            serverVersion = prefs[Keys.SERVER_VERSION] ?: "",
             likedIds = prefs[Keys.LIKED] ?: emptySet(),
             compressImages = prefs[Keys.COMPRESS] ?: true,
             defaultImageQuality = prefs[Keys.DEFAULT_IMAGE_QUALITY]
@@ -293,9 +203,9 @@ object Ech0Store {
             defaultImageFormat = prefs[Keys.DEFAULT_IMAGE_FORMAT] ?: "webp",
             themeMode = prefs[Keys.THEME] ?: "system",
             serverName = prefs[Keys.SERVER_NAME] ?: "",
-            dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: true,
+            dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: false,
             accentSeed = prefs[Keys.ACCENT_SEED] ?: 0xFF0B57D0,
-            backgroundStyle = prefs[Keys.BACKGROUND_STYLE] ?: "default",
+            backgroundStyle = prefs[Keys.BACKGROUND_STYLE] ?: "paper",
             backgroundImage = prefs[Keys.BACKGROUND_IMAGE] ?: "",
             backgroundBlur = prefs[Keys.BACKGROUND_BLUR] ?: false,
             githubRepo = normalizeGitHubRepo(prefs[Keys.GITHUB_REPO]),
@@ -371,7 +281,9 @@ object Ech0Store {
                 accessToken = p[Keys.TOKEN]?.let { CryptoBox.decrypt(it) },
                 tokenExpiresAt = p[Keys.TOKEN_EXPIRES] ?: 0,
                 username = p[Keys.USERNAME] ?: "",
+                userId = p[Keys.USER_ID] ?: "",
                 isAdmin = p[Keys.IS_ADMIN] ?: false,
+                serverVersion = p[Keys.SERVER_VERSION] ?: "",
                 likedIds = p[Keys.LIKED] ?: emptySet(),
                 compressImages = p[Keys.COMPRESS] ?: true,
                 defaultImageQuality = p[Keys.DEFAULT_IMAGE_QUALITY]
@@ -386,9 +298,9 @@ object Ech0Store {
                 defaultImageFormat = p[Keys.DEFAULT_IMAGE_FORMAT] ?: "webp",
                 themeMode = p[Keys.THEME] ?: "system",
                 serverName = p[Keys.SERVER_NAME] ?: "",
-                dynamicColor = p[Keys.DYNAMIC_COLOR] ?: true,
+                dynamicColor = p[Keys.DYNAMIC_COLOR] ?: false,
                 accentSeed = p[Keys.ACCENT_SEED] ?: 0xFF0B57D0,
-                backgroundStyle = p[Keys.BACKGROUND_STYLE] ?: "default",
+                backgroundStyle = p[Keys.BACKGROUND_STYLE] ?: "paper",
                 backgroundImage = p[Keys.BACKGROUND_IMAGE] ?: "",
                 backgroundBlur = p[Keys.BACKGROUND_BLUR] ?: false,
                 githubRepo = normalizeGitHubRepo(p[Keys.GITHUB_REPO]),
@@ -474,8 +386,10 @@ object Ech0Store {
                 prefs.remove(Keys.TOKEN)
                 prefs.remove(Keys.TOKEN_EXPIRES)
                 prefs[Keys.USERNAME] = ""
+                prefs[Keys.USER_ID] = ""
                 prefs[Keys.IS_ADMIN] = false
                 prefs[Keys.AVATAR_URL] = ""
+                prefs.remove(Keys.SERVER_VERSION)
                 prefs.remove(Keys.COOKIES)
             }
         }
@@ -486,7 +400,9 @@ object Ech0Store {
                 accessToken = null,
                 tokenExpiresAt = 0,
                 username = "",
+                userId = "",
                 isAdmin = false,
+                serverVersion = "",
                 avatarUrl = "",
                 likedIds = emptySet(),
                 serverName = ""
@@ -499,9 +415,11 @@ object Ech0Store {
             )
         }
 
+        LikeController.reset()
         if (switchHost) {
             cookiesJson = "[]"
             Ech0Api.cookieJar.clear()
+            clearRemoteServerVersions()
         }
         Ech0Api.invalidateInstanceCaches()
         PostStore.invalidateAll()
@@ -529,20 +447,40 @@ object Ech0Store {
         current = current.copy(accessToken = token, tokenExpiresAt = expiresAt)
     }
 
-    suspend fun setUser(username: String, isAdmin: Boolean, avatarUrl: String = "") {
+    suspend fun setUser(
+        username: String,
+        isAdmin: Boolean,
+        avatarUrl: String = "",
+        userId: String = ""
+    ) {
         val accountChanged = current.username != username || current.isAdmin != isAdmin
         appContext.dataStore.edit {
             it[Keys.USERNAME] = username
+            it[Keys.USER_ID] = userId
             it[Keys.IS_ADMIN] = isAdmin
             it[Keys.AVATAR_URL] = avatarUrl
         }
-        current = current.copy(username = username, isAdmin = isAdmin, avatarUrl = avatarUrl)
+        current = current.copy(
+            username = username,
+            userId = userId,
+            isAdmin = isAdmin,
+            avatarUrl = avatarUrl
+        )
         // 账号范围变化（登录 / 退出 / 换号）后，旧页面缓存不再属于当前账号
         if (accountChanged) {
+            LikeController.reset()
             PostStore.invalidateAll()
             SiteStore.invalidateAll()
             withContext(Dispatchers.IO) { DiskCache.clearAll(appContext) }
         }
+    }
+
+    /** 记录当前实例版本（/api/hello 或 /api/connect 的 version）；用于自动切换协议与权限 */
+    suspend fun setServerVersion(version: String) {
+        val normalized = version.trim()
+        if (normalized.isEmpty() || normalized == current.serverVersion) return
+        appContext.dataStore.edit { it[Keys.SERVER_VERSION] = normalized }
+        current = current.copy(serverVersion = normalized)
     }
 
     suspend fun setServerName(name: String) {

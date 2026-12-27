@@ -1,5 +1,11 @@
 package top.saltfish.ech0.ui.common
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,12 +22,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Send
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,6 +44,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -64,6 +70,7 @@ fun CommentComposer(
     onSubmit: (CommentIdentity, String) -> Unit,
     onDraftChange: ((String) -> Unit)? = null,
     initialDraft: String = "",
+    focusSignal: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val store = Ech0Store.current
@@ -81,9 +88,6 @@ fun CommentComposer(
     var pendingSubmit by remember { mutableStateOf<Pair<CommentIdentity, String>?>(null) }
     var pendingIdentitySave by remember { mutableStateOf<Pair<CommentIdentity, String>?>(null) }
     var identityPromptShown by remember { mutableStateOf(false) }
-    var showIdentityFields by remember {
-        mutableStateOf(!store.commentUseDefault || store.commentEmail.isBlank())
-    }
     val fieldShape = RoundedCornerShape(18.dp)
 
     // 父级异步恢复草稿时只填充一次，避免每次输入都把光标重置到末尾
@@ -100,7 +104,6 @@ fun CommentComposer(
         nickname = stored.nickname.ifBlank { store.username.ifBlank { "游客" } }
         email = stored.email
         website = stored.website
-        showIdentityFields = !stored.useDefault || stored.email.isBlank()
     }
 
     LaunchedEffect(resetKey) {
@@ -119,6 +122,15 @@ fun CommentComposer(
         }
     }
 
+    // 从详情页「评论」按钮 / 卡片评论入口触发：滚动后聚焦输入框
+    LaunchedEffect(focusSignal) {
+        if (focusSignal > 0) {
+            delay(160)
+            runCatching { focusRequester.requestFocus() }
+            keyboard?.show()
+        }
+    }
+
     val identity = CommentIdentity(
         nickname = nickname.ifBlank { store.username.ifBlank { "游客" } },
         email = email.trim(),
@@ -128,7 +140,6 @@ fun CommentComposer(
     fun submit(identity: CommentIdentity, text: String, saveAsDefault: Boolean) {
         if (saveAsDefault) {
             useDefault = true
-            showIdentityFields = false
             scope.launch {
                 Ech0Store.setCommentIdentity(
                     nickname = identity.nickname,
@@ -145,85 +156,90 @@ fun CommentComposer(
         }
     }
 
-    Column(
-        modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .imePadding()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 3.dp,
+        shadowElevation = 6.dp
     ) {
-        hint?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)
-            )
-        }
-        if (replyToName != null) {
-            Text(
-                "回复 $replyToName",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)
-            )
-        }
-        if (showIdentityFields) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = nickname,
-                    onValueChange = { if (it.length <= 60) nickname = it },
-                    placeholder = { Text("昵称", style = MaterialTheme.typography.bodySmall) },
-                    singleLine = true,
-                    shape = fieldShape,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = email,
-                    onValueChange = { if (it.length <= 120) email = it },
-                    placeholder = { Text("邮箱（必填，不公开）", style = MaterialTheme.typography.bodySmall) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    shape = fieldShape,
-                    modifier = Modifier.weight(1.4f)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            hint?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.labelSmallEmphasized,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)
                 )
             }
-            OutlinedTextField(
-                value = website,
-                onValueChange = { if (it.length <= 200) website = it },
-                placeholder = { Text("网站（可选）", style = MaterialTheme.typography.bodySmall) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                shape = fieldShape,
-                modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
-            )
-        } else {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 6.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
+            val reduceMotion = LocalReduceMotion.current
+            AnimatedVisibility(
+                visible = replyToName != null,
+                enter = expandVertically(tween(if (reduceMotion) 0 else 180)) + fadeIn(tween(if (reduceMotion) 0 else 140)),
+                exit = shrinkVertically(tween(if (reduceMotion) 0 else 150)) + fadeOut(tween(if (reduceMotion) 0 else 100))
             ) {
-                Icon(
-                    Icons.Filled.Person,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    "以 ${identity.nickname} 评论",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                TextButton(
-                    onClick = { showIdentityEditor = true },
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 8.dp, end = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("修改身份", style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        "回复 ${replyToName.orEmpty()}",
+                        style = MaterialTheme.typography.labelMediumEmphasized,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = onCancelReply,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            horizontal = 8.dp,
+                            vertical = 0.dp
+                        )
+                    ) {
+                        Text("取消回复", style = MaterialTheme.typography.labelSmallEmphasized)
+                    }
                 }
+            }
+        // 身份摘要：单行展示，完整编辑收进弹窗（昵称 / 邮箱 / 网站 / 保存为默认）
+        val identityReady = identity.email.isNotBlank()
+        Row(
+            Modifier.fillMaxWidth().padding(start = 6.dp, end = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Filled.Person,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (identityReady) "以 ${identity.nickname} 评论" else "评论需先填写昵称和邮箱",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            TextButton(
+                onClick = { showIdentityEditor = true },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+            ) {
+                Text(
+                    if (identityReady) "修改身份" else "填写身份",
+                    style = MaterialTheme.typography.labelSmall
+                )
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
         OutlinedTextField(
             value = content,
             onValueChange = {
@@ -242,7 +258,10 @@ fun CommentComposer(
                     onClick = {
                         if (content.isNotBlank() && !sending) {
                             val text = content.trim()
-                            if (showIdentityFields && identity.email.isNotBlank() && !identityPromptShown) {
+                            if (identity.email.isBlank()) {
+                                // 身份不完整：先打开身份编辑，不发送也不清空正文
+                                showIdentityEditor = true
+                            } else if (!useDefault && !identityPromptShown) {
                                 pendingIdentitySave = identity to text
                             } else {
                                 submit(identity, text, saveAsDefault = false)
@@ -252,7 +271,7 @@ fun CommentComposer(
                     enabled = !sending && content.isNotBlank()
                 ) {
                     if (sending) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Ech0Loading(size = 22.dp, contained = true)
                     } else {
                         Icon(
                             Icons.Filled.Send,
@@ -273,49 +292,43 @@ fun CommentComposer(
                     }
                 }
         )
+        }
     }
 
-    if (pendingSubmit != null) {
-        AlertDialog(
-            onDismissRequest = { pendingSubmit = null },
-            title = { Text("发送评论？") },
-            text = { Text(pendingSubmit!!.second) },
-            confirmButton = {
-                TextButton(onClick = {
-                    val (pendingIdentity, pendingContent) = pendingSubmit!!
-                    pendingSubmit = null
-                    onSubmit(pendingIdentity, pendingContent)
-                }) { Text("发送") }
+    pendingSubmit?.let { pending ->
+        Ech0Dialog(
+            title = "发送评论？",
+            text = pending.second,
+            icon = Icons.Filled.Send,
+            confirmText = "发送",
+            onConfirm = {
+                pendingSubmit = null
+                onSubmit(pending.first, pending.second)
             },
-            dismissButton = {
-                TextButton(onClick = { pendingSubmit = null }) { Text("取消") }
-            }
+            dismissText = "取消",
+            onDismiss = { pendingSubmit = null },
+            onDismissRequest = { pendingSubmit = null }
         )
     }
 
-    if (pendingIdentitySave != null) {
-        val (pendingIdentity, pendingContent) = pendingIdentitySave!!
-        AlertDialog(
-            onDismissRequest = { pendingIdentitySave = null },
-            icon = { Icon(Icons.Filled.Person, contentDescription = null) },
-            title = { Text("保存为默认身份？") },
-            text = {
-                Text("下次评论会自动填入「${pendingIdentity.nickname}」的身份信息，可在「修改身份」里调整。")
+    pendingIdentitySave?.let { pending ->
+        Ech0Dialog(
+            title = "保存为默认身份？",
+            icon = Icons.Filled.Person,
+            text = "下次评论会自动填入「${pending.first.nickname}」的身份信息，可在「修改身份」里调整。",
+            confirmText = "保存并发送",
+            onConfirm = {
+                pendingIdentitySave = null
+                identityPromptShown = true
+                submit(pending.first, pending.second, saveAsDefault = true)
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingIdentitySave = null
-                    identityPromptShown = true
-                    submit(pendingIdentity, pendingContent, saveAsDefault = true)
-                }) { Text("保存并发送") }
+            dismissText = "仅本次发送",
+            onDismiss = {
+                pendingIdentitySave = null
+                identityPromptShown = true
+                submit(pending.first, pending.second, saveAsDefault = false)
             },
-            dismissButton = {
-                TextButton(onClick = {
-                    pendingIdentitySave = null
-                    identityPromptShown = true
-                    submit(pendingIdentity, pendingContent, saveAsDefault = false)
-                }) { Text("仅本次发送") }
-            }
+            onDismissRequest = { pendingIdentitySave = null }
         )
     }
 
@@ -324,67 +337,63 @@ fun CommentComposer(
         var editEmail by remember { mutableStateOf(identity.email) }
         var editWebsite by remember { mutableStateOf(identity.website) }
         var saveDefault by remember { mutableStateOf(useDefault) }
-        AlertDialog(
+        Ech0Dialog(
+            title = "评论身份",
+            icon = Icons.Filled.Person,
             onDismissRequest = { showIdentityEditor = false },
-            title = { Text("评论身份") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = editNickname,
-                        onValueChange = { editNickname = it },
-                        label = { Text("昵称") },
-                        singleLine = true,
-                        shape = fieldShape,
-                        modifier = Modifier.fillMaxWidth()
+            confirmText = "保存",
+            confirmEnabled = editEmail.isNotBlank(),
+            onConfirm = {
+                nickname = editNickname
+                email = editEmail
+                website = editWebsite
+                useDefault = saveDefault
+                scope.launch {
+                    Ech0Store.setCommentIdentity(
+                        nickname = editNickname.trim(),
+                        email = editEmail.trim(),
+                        website = editWebsite.trim(),
+                        useDefault = saveDefault
                     )
-                    OutlinedTextField(
-                        value = editEmail,
-                        onValueChange = { editEmail = it },
-                        label = { Text("邮箱（必填，不公开）") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        shape = fieldShape,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = editWebsite,
-                        onValueChange = { editWebsite = it },
-                        label = { Text("网站（可选）") },
-                        singleLine = true,
-                        shape = fieldShape,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "保存为默认身份",
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(checked = saveDefault, onCheckedChange = { saveDefault = it })
-                    }
                 }
+                showIdentityEditor = false
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    nickname = editNickname
-                    email = editEmail
-                    website = editWebsite
-                    useDefault = saveDefault
-                    showIdentityFields = !saveDefault || editEmail.isBlank()
-                    scope.launch {
-                        Ech0Store.setCommentIdentity(
-                            nickname = editNickname.trim(),
-                            email = editEmail.trim(),
-                            website = editWebsite.trim(),
-                            useDefault = saveDefault
-                        )
-                    }
-                    showIdentityEditor = false
-                }) { Text("保存") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showIdentityEditor = false }) { Text("取消") }
+            dismissText = "取消",
+            onDismiss = { showIdentityEditor = false }
+        ) {
+            OutlinedTextField(
+                value = editNickname,
+                onValueChange = { editNickname = it },
+                label = { Text("昵称") },
+                singleLine = true,
+                shape = fieldShape,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = editEmail,
+                onValueChange = { editEmail = it },
+                label = { Text("邮箱（必填，不公开）") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                shape = fieldShape,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = editWebsite,
+                onValueChange = { editWebsite = it },
+                label = { Text("网站（可选）") },
+                singleLine = true,
+                shape = fieldShape,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "保存为默认身份",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(checked = saveDefault, onCheckedChange = { saveDefault = it })
             }
-        )
+        }
     }
 }
