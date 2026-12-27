@@ -195,19 +195,11 @@ fun SetupScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Surface(
-                    shape = MaterialShapes.Cookie9Sided.toShape(),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(76.dp)
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Image(
-                            painter = androidx.compose.ui.res.painterResource(top.saltfish.ech0.R.drawable.ic_tree_logo),
-                            contentDescription = null,
-                            modifier = Modifier.size(52.dp)
-                        )
-                    }
-                }
+                Image(
+                    painter = androidx.compose.ui.res.painterResource(top.saltfish.ech0.R.drawable.ic_tree_logo),
+                    contentDescription = null,
+                    modifier = Modifier.size(84.dp)
+                )
                 Text(
                     "连接你的 Ech0 实例",
                     style = MaterialTheme.typography.headlineSmallEmphasized

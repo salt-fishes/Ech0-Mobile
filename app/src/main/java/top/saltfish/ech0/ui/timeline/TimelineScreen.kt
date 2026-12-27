@@ -842,29 +842,19 @@ private fun TimelineLogo(
     logoUrl: String?,
     lowData: Boolean
 ) {
-    Surface(
-        modifier = Modifier.size(size),
-        shape = MaterialShapes.Cookie9Sided.toShape(),
-        color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-    ) {
-        Box(
-            Modifier.fillMaxSize().padding(size * 0.12f),
-            contentAlignment = Alignment.Center
-        ) {
-            Image(
-                painter = painterResource(R.drawable.ic_tree_logo),
-                contentDescription = "站点图标",
-                modifier = Modifier.fillMaxSize()
+    Box(Modifier.size(size)) {
+        Image(
+            painter = painterResource(R.drawable.ic_tree_logo),
+            contentDescription = "站点图标",
+            modifier = Modifier.matchParentSize()
+        )
+        if (logoUrl != null && !lowData) {
+            AsyncImage(
+                model = logoUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize().clip(CircleShape)
             )
-            if (logoUrl != null && !lowData) {
-                AsyncImage(
-                    model = logoUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().clip(CircleShape)
-                )
-            }
         }
     }
 }

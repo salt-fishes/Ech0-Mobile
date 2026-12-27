@@ -176,24 +176,16 @@ internal fun LaunchSplash() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer,
+        Image(
+            painter = painterResource(top.saltfish.ech0.R.drawable.ic_tree_logo),
+            contentDescription = "Ech0",
             modifier = Modifier
                 .size(112.dp)
                 .graphicsLayer {
                     scaleX = logoScale
                     scaleY = logoScale
                 }
-        ) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Image(
-                    painter = painterResource(top.saltfish.ech0.R.drawable.ic_tree_logo),
-                    contentDescription = null,
-                    modifier = Modifier.size(76.dp)
-                )
-            }
-        }
+        )
         Spacer(Modifier.height(18.dp))
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
